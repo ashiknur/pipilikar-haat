@@ -1,0 +1,192 @@
+import { isFirebaseConfigured } from "./config/firebase.js";
+import { subscribeAuth, loginWithEmail, loginWithGoogle, logout } from "./services/authService.js";
+import { subscribeProducts, seedDefaultProducts } from "./services/productService.js";
+import { subscribeAllOrders } from "./services/orderService.js";
+import { subscribeDiscountRules } from "./services/discountService.js";
+import { subscribePublicSettings, subscribePromoSettings } from "./services/settingsService.js";
+import {
+  subscribeActiveCartsForAdmin,
+  requestBrowserNotifications,
+} from "./services/notificationService.js";
+import { renderAdminTab } from "./ui/adminUI.js";
+import { showToast } from "./ui/toast.js";
+
+const adminState = {
+  activeTab: "overview",
+  products: [],
+  activeCarts: [],
+  orders: [],
+  discountRules: [],
+  publicSettings: null,
+  promoSettings: null,
+  started: false,
+};
+
+let unsubs = [];
+
+function render() {
+  renderAdminTab(adminState.activeTab, adminState);
+}
+
+function startAdminSubscriptions() {
+  if (adminState.started) return;
+  adminState.started = true;
+
+  unsubs.push(
+    subscribeProducts((list) => {
+      adminState.products = list;
+      render();
+    }),
+    subscribeAllOrders((list) => {
+      adminState.orders = list;
+      render();
+    }),
+    subscribeDiscountRules((list) => {
+      adminState.discountRules = list;
+      render();
+    }, true),
+    subscribePublicSettings((cfg) => {
+      adminState.publicSettings = cfg;
+      render();
+    }),
+    subscribePromoSettings((cfg) => {
+      adminState.promoSettings = cfg;
+      render();
+    }, true),
+    subscribeActiveCartsForAdmin({
+      onListUpdate: (carts) => {
+        adminState.activeCarts = carts;
+        render();
+      },
+      onNewCartActivity: (cart) => {
+        const who = cart.userName || cart.userEmail || "A customer";
+        const what = cart.lastAddedItem?.name || "items";
+        showToast(`Cart Alert: ${who} added ${what}`, "success", 6000);
+      },
+    })
+  );
+}
+
+function stopAdminSubscriptions() {
+  unsubs.forEach((fn) => fn && fn());
+  unsubs = [];
+  adminState.started = false;
+}
+
+function showDashboard(emailLabel) {
+  document.getElementById("adminGate")?.classList.add("hidden");
+  document.getElementById("adminShell")?.classList.remove("hidden");
+  const emailEl = document.getElementById("adminUserEmail");
+  if (emailEl) emailEl.textContent = emailLabel || "";
+  document
+    .getElementById("adminFirebaseNotice")
+    ?.classList.toggle("hidden", isFirebaseConfigured);
+  startAdminSubscriptions();
+  render();
+}
+
+function showGate(message) {
+  stopAdminSubscriptions();
+  document.getElementById("adminShell")?.classList.add("hidden");
+  document.getElementById("adminGate")?.classList.remove("hidden");
+  if (message) {
+    document.getElementById("adminGateMessage").textContent = message;
+  }
+}
+
+function wireAdminUI() {
+  if (!isFirebaseConfigured) {
+    document.getElementById("localFallbackBox")?.classList.remove("hidden");
+  }
+
+  document.getElementById("enterLocalAdminBtn")?.addEventListener("click", () => {
+    showDashboard("Local Preview Mode (Configure Firebase for production)");
+  });
+
+  document.getElementById("adminLoginForm")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      await loginWithEmail(
+        document.getElementById("adminEmail").value.trim(),
+        document.getElementById("adminPassword").value
+      );
+    } catch (err) {
+      showToast(err.message || "Sign in failed.", "error");
+    }
+  });
+
+  document.getElementById("adminGoogleLoginBtn")?.addEventListener("click", async () => {
+    try {
+      await loginWithGoogle();
+    } catch (err) {
+      showToast(err.message || "Google sign in failed.", "error");
+    }
+  });
+
+  document.getElementById("adminLogoutBtn")?.addEventListener("click", async () => {
+    await logout();
+    showGate("Signed out. Sign in with an authorized administrator account.");
+  });
+
+  document.querySelectorAll(".admin-nav-btn[data-tab]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document
+        .querySelectorAll(".admin-nav-btn")
+        .forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      adminState.activeTab = btn.dataset.tab;
+      render();
+    });
+  });
+
+  document.getElementById("enableDesktopNotifBtn")?.addEventListener("click", async () => {
+    const res = await requestBrowserNotifications();
+    if (res === "granted") {
+      showToast("Desktop cart notifications enabled!", "success");
+    } else {
+      showToast("Browser notifications were not enabled.", "info");
+    }
+  });
+
+  document.getElementById("seedCatalogBtn")?.addEventListener("click", async () => {
+    if (!confirm("Seed the 11 default Pipilikar Haat products into your database?")) return;
+    try {
+      const count = await seedDefaultProducts();
+      showToast(`Seeded ${count} products.`, "success");
+    } catch (err) {
+      showToast(err.message || "Could not seed products.", "error");
+    }
+  });
+
+  const prodBackdrop = document.getElementById("adminProductModalBackdrop");
+  document
+    .getElementById("closeAdminProductModalBtn")
+    ?.addEventListener("click", () => prodBackdrop?.classList.add("hidden"));
+  prodBackdrop?.addEventListener("click", (e) => {
+    if (e.target === prodBackdrop) prodBackdrop.classList.add("hidden");
+  });
+}
+
+function bootAdmin() {
+  wireAdminUI();
+
+  if (!isFirebaseConfigured) {
+    return;
+  }
+
+  subscribeAuth(({ user, isAdmin }) => {
+    if (!user) {
+      showGate("Sign in with an authorized administrator account.");
+      return;
+    }
+    if (!isAdmin) {
+      showGate(
+        `Signed in as ${user.email}, which does not have admin access. Add UID "${user.uid}" to the Firestore "admins" collection.`
+      );
+      return;
+    }
+    showDashboard(`Signed in as ${user.email}`);
+  });
+}
+
+bootAdmin();

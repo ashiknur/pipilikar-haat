@@ -1,0 +1,51 @@
+:root {
+  /* Brand Palette - Pipilikar Haat */
+  --brand-green-950: #0b2916;
+  --brand-green-900: #123f22;
+  --brand-green-800: #19542e;
+  --brand-green-700: #216b3b;
+  --brand-green-100: #e7f2eb;
+  --brand-green-50: #f3f9f5;
+
+  --brand-gold-600: #a87924;
+  --brand-gold-500: #c99738;
+  --brand-gold-400: #dfb45c;
+  --brand-gold-100: #fbf3e2;
+
+  --brand-cream: #faf6ee;
+  --surface-white: #ffffff;
+  --surface-muted: #f4f1ea;
+
+  --text-primary: #17231b;
+  --text-secondary: #4e5d53;
+  --text-muted: #76857b;
+  --text-on-dark: #f7f4ec;
+
+  --border-light: #e5dfd2;
+  --border-strong: #cfc6b2;
+
+  --danger-600: #c0392b;
+  --danger-100: #fdecea;
+  --success-600: #1e7e45;
+  --success-100: #e6f6ec;
+  --warning-600: #b7791f;
+  --warning-100: #fef6e4;
+  --whatsapp: #25d366;
+  --whatsapp-dark: #1da851;
+
+  --font-sans: 'Plus Jakarta Sans', 'Hind Siliguri', system-ui, -apple-system, sans-serif;
+  --font-bn: 'Hind Siliguri', 'Plus Jakarta Sans', sans-serif;
+
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 18px;
+  --radius-full: 9999px;
+
+  --shadow-sm: 0 2px 8px rgba(18, 63, 34, 0.06);
+  --shadow-md: 0 8px 24px rgba(18, 63, 34, 0.10);
+  --shadow-lg: 0 18px 42px rgba(11, 41, 22, 0.18);
+
+  --container-max: 1240px;
+  --header-height: 76px;
+  --transition: 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}

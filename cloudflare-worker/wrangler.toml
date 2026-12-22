@@ -1,0 +1,3 @@
+name = "pipilikar-haat-payments"
+main = "payment-worker.js"
+compatibility_date = "2026-12-01"

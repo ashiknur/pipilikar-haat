@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Pipilikar Haat — পিপীলিকার হাট | Pure Homemade Food</title>
+  <meta name="description" content="Sundarbans pure honey, homemade pickles, natural jellies, and laccha semai. 100% pure and homemade food delivered across Bangladesh." />
+  <link rel="icon" type="image/png" href="./assets/images/favicon.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./css/variables.css" />
+  <link rel="stylesheet" href="./css/base.css" />
+  <link rel="stylesheet" href="./css/storefront.css" />
+  <link rel="stylesheet" href="./css/components.css" />
+</head>
+<body>
+  <!-- Optional Offer Announcement Banner (controlled exclusively by Admin Panel; hidden by default) -->
+  <div id="offerBanner" class="offer-banner hidden" role="region" aria-label="Announcement"></div>
+
+  <!-- Header -->
+  <header class="site-header">
+    <div class="container header-inner">
+      <a href="./index.html" class="brand-link">
+        <img src="./assets/images/logo.jpg" alt="Pipilikar Haat Logo" class="brand-logo" />
+        <div class="brand-text">
+          <h1>পিপীলিকার হাট</h1>
+          <span>Pipilikar Haat</span>
+        </div>
+      </a>
+
+      <div class="header-actions">
+        <a id="adminPortalBtn" href="./admin.html" class="nav-btn nav-btn-admin hidden">
+          <span>Admin</span>
+        </a>
+        <button id="authNavBtn" class="nav-btn" type="button">
+          <span aria-hidden="true">👤</span>
+          <span id="authNavLabel" class="nav-label">Sign In</span>
+        </button>
+        <button id="cartNavBtn" class="nav-btn" type="button" aria-label="Open shopping cart">
+          <span aria-hidden="true">🛒</span>
+          <span class="nav-label">Cart</span>
+          <span id="cartCountBadge" class="badge-count">0</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Hero -->
+  <section class="hero">
+    <div class="container hero-inner">
+      <div>
+        <span class="hero-eyebrow">১০০% খাঁটি ও ঘরোয়া খাদ্য</span>
+        <h2>সুন্দরবনের খাঁটি মধু, ঘরোয়া আচার ও প্রাকৃতিক জেলি</h2>
+        <p>কোনো কৃত্রিম প্রিজারভেটিভ বা কেমিক্যাল ছাড়াই ঘরোয়া পরিবেশে তৈরি খাঁটি ও স্বাস্থ্যসম্মত খাদ্যপণ্য। সারা বাংলাদেশে হোম ডেলিভারি।</p>
+        <div class="hero-cta">
+          <a href="#catalog" class="btn btn-gold">পণ্য দেখুন</a>
+          <a id="heroWhatsappBtn" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-whatsapp">WhatsApp-এ যোগাযোগ করুন</a>
+        </div>
+      </div>
+      <div class="hero-visual">
+        <img src="./assets/images/logo.jpg" alt="Pipilikar Haat Emblem" class="hero-emblem" />
+      </div>
+    </div>
+  </section>
+
+  <!-- Catalog -->
+  <main id="catalog" class="catalog-section">
+    <div class="container catalog-layout">
+      <!-- Filter Sidebar -->
+      <aside class="filter-panel" aria-label="Product filters">
+        <div class="filter-header">
+          <h3>Filters</h3>
+          <button id="resetFiltersBtn" class="filter-reset" type="button">Reset All</button>
+        </div>
+
+        <div class="filter-block">
+          <h4>Category</h4>
+          <div id="categoryFilterChips" class="chip-group"></div>
+        </div>
+
+        <div class="filter-block">
+          <h4>Weight</h4>
+          <div id="weightFilterChips" class="chip-group"></div>
+          <div class="price-inputs" style="margin-top: 0.6rem;">
+            <input id="minWeightInput" class="input" type="number" min="0" placeholder="Min (g)" aria-label="Minimum weight in grams" />
+            <input id="maxWeightInput" class="input" type="number" min="0" placeholder="Max (g)" aria-label="Maximum weight in grams" />
+          </div>
+        </div>
+
+        <div class="filter-block">
+          <h4>Price Range (৳)</h4>
+          <div class="price-inputs">
+            <input id="minPriceInput" class="input" type="number" min="0" placeholder="Min ৳" aria-label="Minimum price" />
+            <input id="maxPriceInput" class="input" type="number" min="0" placeholder="Max ৳" aria-label="Maximum price" />
+          </div>
+          <input id="priceRangeSlider" type="range" min="0" max="2500" step="50" value="2500" style="width:100%; margin-top:0.65rem; accent-color: var(--brand-green-900);" aria-label="Maximum price slider" />
+          <div class="range-meta">
+            <span>৳0</span>
+            <span id="priceSliderValue">Up to ৳2,500</span>
+          </div>
+        </div>
+      </aside>
+
+      <!-- Products Column -->
+      <section>
+        <div class="catalog-toolbar">
+          <div class="search-wrap">
+            <span class="search-icon" aria-hidden="true">🔍</span>
+            <input id="searchInput" class="input" type="search" placeholder="Search honey, pickle, jelly, semai..." aria-label="Search products" />
+          </div>
+          <div class="toolbar-right">
+            <span id="resultsCount" class="results-count">0 products</span>
+            <select id="sortSelect" class="select" style="width:auto;" aria-label="Sort products">
+              <option value="featured">Sort: Featured</option>
+              <option value="price_asc">Price: Low to High</option>
+              <option value="price_desc">Price: High to Low</option>
+              <option value="weight_asc">Weight: Light to Heavy</option>
+              <option value="weight_desc">Weight: Heavy to Light</option>
+              <option value="name_asc">Name: A to Z</option>
+            </select>
+          </div>
+        </div>
+
+        <div id="productGrid" class="product-grid"></div>
+      </section>
+    </div>
+  </main>
+
+  <!-- Footer -->
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-grid">
+        <div>
+          <div class="footer-brand">
+            <img src="./assets/images/logo.jpg" alt="Pipilikar Haat" />
+            <div>
+              <strong>পিপীলিকার হাট — Pipilikar Haat</strong>
+              <div style="font-size:0.8rem; color:var(--brand-gold-400);">১০০% খাঁটি ও ঘরোয়া খাদ্য</div>
+            </div>
+          </div>
+          <p style="font-size:0.88rem; max-width:340px;">Chemical-free Sundarbans honey, homemade pickles, jellies, and laccha semai prepared with care and delivered nationwide.</p>
+        </div>
+
+        <div class="footer-col">
+          <h4>Contact Before Ordering</h4>
+          <a id="footerWhatsappLink" href="#" target="_blank" rel="noopener noreferrer">WhatsApp: 01908391269</a>
+          <p>Delivery: Nationwide (Bangladesh)</p>
+          <p>Khulna, Bangladesh</p>
+        </div>
+
+        <div class="footer-col">
+          <h4>Quick Links</h4>
+          <a href="#catalog">Shop All Products</a>
+          <a href="#" id="footerAccountLink">My Account & Orders</a>
+          <a href="./admin.html">Store Management</a>
+        </div>
+      </div>
+
+      <div class="footer-bottom">
+        <span>&copy; <span id="currentYear"></span> Pipilikar Haat. All rights reserved.</span>
+        <span>Cash on Delivery &bull; WhatsApp Order Support</span>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Floating WhatsApp Contact Button -->
+  <a id="floatingWhatsappBtn" href="#" target="_blank" rel="noopener noreferrer" class="whatsapp-fab" aria-label="Chat on WhatsApp">
+    <span>💬</span>
+    <span>WhatsApp</span>
+  </a>
+
+  <!-- Product Detail Modal -->
+  <div id="productModalBackdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal modal-lg">
+      <div class="modal-header">
+        <h3 id="productModalTitle">Product Details</h3>
+        <button id="closeProductModalBtn" class="icon-close" type="button" aria-label="Close">&times;</button>
+      </div>
+      <div id="productModalBody" class="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Auth / Account Modal -->
+  <div id="authModalBackdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal">
+      <div class="modal-header">
+        <h3 id="authModalTitle">Sign In</h3>
+        <button id="closeAuthModalBtn" class="icon-close" type="button" aria-label="Close">&times;</button>
+      </div>
+      <div id="authModalBody" class="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Cart Drawer -->
+  <div id="cartDrawerBackdrop" class="drawer-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="drawer">
+      <div class="drawer-header">
+        <h3>Your Cart</h3>
+        <button id="closeCartDrawerBtn" class="icon-close" type="button" aria-label="Close">&times;</button>
+      </div>
+      <div id="cartDrawerBody" class="drawer-body"></div>
+      <div id="cartDrawerFooter" class="drawer-footer"></div>
+    </div>
+  </div>
+
+  <!-- Checkout Modal -->
+  <div id="checkoutModalBackdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal modal-lg">
+      <div class="modal-header">
+        <h3>Complete Your Order</h3>
+        <button id="closeCheckoutModalBtn" class="icon-close" type="button" aria-label="Close">&times;</button>
+      </div>
+      <div id="checkoutModalBody" class="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toastContainer" class="toast-container" aria-live="polite"></div>
+
+  <script type="module" src="./js/main.js"></script>
+</body>
+</html>
