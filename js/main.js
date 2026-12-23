@@ -51,7 +51,7 @@ function refreshCatalog(activityNote) {
     onAddToCart: handleAddToCart,
     onOpenDetail: (product) => {
       logVisitorActivity(`Viewed Product: ${product.nameBn || product.nameEn}`);
-      openProductDetailModal(product, appState.categories, { onAddToCart: handleAddToCart });
+      openProductDetailModal(product, appState.categories, { onAddToCart: handleAddToCart, allProducts: appState.products });
     },
   });
 }

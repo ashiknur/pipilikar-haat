@@ -199,7 +199,7 @@ function wireAdminUI() {
   });
 
   document.getElementById("seedCatalogBtn")?.addEventListener("click", async () => {
-    if (!confirm("Seed the 11 default Pipilikar Haat products into your database?")) return;
+    if (!confirm("Seed all 55 default Pipilikar Haat product variants (11 products × 5 weights: 100g, 250g, 400g, 500g, 1 kg) with offer & actual prices?")) return;
     try {
       const count = await seedDefaultProducts();
       showToast(`Seeded ${count} products.`, "success");

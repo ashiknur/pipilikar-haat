@@ -80,7 +80,7 @@ function renderOrdersList(orders, user) {
                   <div style="font-size:0.8rem; color:var(--text-muted);">${escapeHtml(item.nameEn || "")} &bull; ${escapeHtml(item.weightLabel)} &times; ${item.qty}</div>
                   ${
                     item.selectedGift
-                      ? `<div style="font-size:0.8rem; color:var(--brand-gold-600); font-weight:600;">🎁 Gift Item: ${escapeHtml(item.selectedGift.name)} (+${formatBDT(item.selectedGift.extraPrice)})</div>`
+                      ? `<div style="font-size:0.8rem; color:var(--brand-gold-600); font-weight:600;">🎁 Gift Item: ${escapeHtml(item.selectedGift.name)}${item.selectedGift.weightLabel ? ` (${escapeHtml(item.selectedGift.weightLabel)})` : ""} (+${formatBDT(item.selectedGift.extraPrice)})</div>`
                       : ""
                   }
                 </div>

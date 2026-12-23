@@ -44,7 +44,7 @@ export function renderCartDrawer(state, { onOpenCheckout }) {
           <div class="cart-item-meta">${escapeHtml(item.weightLabel)} &bull; ${formatBDT(item.unitPrice ?? item.price)} each</div>
           ${
             item.selectedGift
-              ? `<div class="cart-item-gift">🎁 Gift: ${escapeHtml(item.selectedGift.name)} (+${formatBDT(item.selectedGift.extraPrice)})</div>`
+              ? `<div class="cart-item-gift">🎁 Gift: ${escapeHtml(item.selectedGift.name)}${item.selectedGift.weightLabel ? ` (${escapeHtml(item.selectedGift.weightLabel)})` : ""} (+${formatBDT(item.selectedGift.extraPrice)})</div>`
               : ""
           }
           <div class="qty-control">
@@ -164,6 +164,11 @@ export function openCheckoutModal(state, { onOrderCompleted }) {
       </div>
 
       <div class="form-group">
+        <label for="shipEmail">Email Address (Optional — for order updates)</label>
+        <input id="shipEmail" class="input" type="email" maxlength="120" placeholder="you@example.com" value="${escapeHtml(state.user?.email || state.profile?.email || "")}" />
+      </div>
+
+      <div class="form-group">
         <label for="shipZone">Delivery Option *</label>
         <select id="shipZone" class="select">
           ${
@@ -253,6 +258,7 @@ export function openCheckoutModal(state, { onOrderCompleted }) {
       const shipping = {
         name: document.getElementById("shipName").value,
         phone: document.getElementById("shipPhone").value,
+        email: document.getElementById("shipEmail")?.value || "",
         address: document.getElementById("shipAddress").value,
         zone: selectedZone,
         note: document.getElementById("shipNote").value,

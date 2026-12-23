@@ -448,11 +448,11 @@
   margin-top: 0.45rem;
 }
 
-.btn-sms {
+.btn-email {
   background: #1d5bbf;
   color: #fff;
 }
-.btn-sms:hover {
+.btn-email:hover {
   background: #16499c;
   transform: translateY(-1px);
 }

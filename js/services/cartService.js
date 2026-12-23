@@ -14,14 +14,16 @@ let currentProfile = null;
 let cartItems = localStore.get("guest_cart", []);
 
 function getLineKey(productId, selectedGift) {
-  return `${productId}__${selectedGift?.id || "none"}`;
+  return `${productId}__${selectedGift?.id || selectedGift?.productId || "none"}`;
 }
 
 function normalizeCartItem(item) {
   const selectedGift = item.selectedGift
     ? {
-        id: String(item.selectedGift.id),
+        id: String(item.selectedGift.id || item.selectedGift.productId || "gift"),
+        productId: String(item.selectedGift.productId || ""),
         name: String(item.selectedGift.name),
+        weightLabel: String(item.selectedGift.weightLabel || ""),
         extraPrice: Number(item.selectedGift.extraPrice || 0),
       }
     : null;
@@ -178,8 +180,10 @@ export async function addToCart(product, qty = 1, selectedGift = null) {
   const { sellingPrice } = getProductPricing(product);
   const cleanGift = selectedGift
     ? {
-        id: String(selectedGift.id),
+        id: String(selectedGift.id || selectedGift.productId || "gift"),
+        productId: String(selectedGift.productId || ""),
         name: String(selectedGift.name),
+        weightLabel: String(selectedGift.weightLabel || ""),
         extraPrice: Math.max(0, Number(selectedGift.extraPrice || 0)),
       }
     : null;

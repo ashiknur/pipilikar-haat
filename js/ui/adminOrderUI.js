@@ -2,13 +2,13 @@ import { BRAND, DELIVERY_ZONES } from "../config/brand.js";
 import { escapeHtml } from "../utils/sanitize.js";
 import {
   buildWhatsAppUrl,
-  buildSmsUrl,
-  buildBulkSmsUrl,
+  buildEmailUrl,
+  buildBulkBccEmailUrl,
   formatBDT,
   formatDateTime,
   getProductPricing,
   getZoneLabel,
-  normalizePhoneForSms,
+  normalizeEmail,
   renderOrderMessageTemplate,
 } from "../utils/format.js";
 import { updateOrderStatus, updateOrderByAdmin } from "../services/orderService.js";
@@ -20,31 +20,36 @@ const MESSAGE_PRESETS = [
   {
     id: "confirmed",
     label: "Order Confirmed",
+    subject: `Order Confirmed — {orderId} | ${BRAND.nameEn}`,
     text: `আসসালামু আলাইকুম {name}! ${BRAND.nameBn}-এ আপনার অর্ডার ({orderId}) কনফার্ম হয়েছে। আইটেম: {items}। মোট বিল: {total}। ধন্যবাদ!`,
   },
   {
     id: "pickup_ready",
     label: "MBSTU Pickup Ready",
+    subject: `Ready for MBSTU Campus Pickup — {orderId} | ${BRAND.nameEn}`,
     text: `আসসালামু আলাইকুম {name}! আপনার অর্ডার ({orderId}) MBSTU ক্যাম্পাস পিকআপের জন্য প্রস্তুত। মোট বিল: {total}। সংগ্রহের সময় জানাতে রিপ্লাই দিন। — ${BRAND.nameBn}`,
   },
   {
     id: "shipped",
     label: "Out for Delivery",
+    subject: `Out for Delivery — {orderId} | ${BRAND.nameEn}`,
     text: `আসসালামু আলাইকুম {name}! আপনার অর্ডার ({orderId}) ডেলিভারির জন্য পাঠানো হয়েছে ({delivery})। মোট বিল: {total}। ফোন খোলা রাখার অনুরোধ রইলো। — ${BRAND.nameBn}`,
   },
   {
     id: "updated",
     label: "Order / Price Updated",
+    subject: `Order Updated — {orderId} | ${BRAND.nameEn}`,
     text: `আসসালামু আলাইকুম {name}! আপনার অনুরোধ অনুযায়ী অর্ডার ({orderId}) আপডেট করা হয়েছে। বর্তমান আইটেম: {items}। নতুন মোট বিল: {total}। — ${BRAND.nameBn}`,
   },
   {
     id: "delivered",
     label: "Delivered Thank You",
+    subject: `Thank You for Your Order — {orderId} | ${BRAND.nameEn}`,
     text: `আসসালামু আলাইকুম {name}! ${BRAND.nameBn} থেকে অর্ডার ({orderId}) নেওয়ার জন্য আন্তরিক ধন্যবাদ। আমাদের পণ্যের স্বাদ কেমন লাগলো জানাতে ভুলবেন না!`,
   },
 ];
 
-let activeOrderQueueFilter = "queue"; // queue | all | pending | confirmed | shipped | delivered | cancelled
+let activeOrderQueueFilter = "queue";
 
 function filterOrdersByQueue(orders, filter) {
   if (filter === "all") return orders;
@@ -52,6 +57,10 @@ function filterOrdersByQueue(orders, filter) {
     return orders.filter((o) => QUEUE_STATUSES.includes(o.status || "pending"));
   }
   return orders.filter((o) => (o.status || "pending") === filter);
+}
+
+function getOrderEmail(order) {
+  return normalizeEmail(order?.userEmail || order?.shipping?.email || "");
 }
 
 function getActionModalEls() {
@@ -92,7 +101,7 @@ export function renderOrdersTab(container, state) {
       <div class="panel-card-header">
         <div>
           <h3>Orders &amp; Queue Messaging (${filteredOrders.length})</h3>
-          <small style="color:var(--text-muted);">Edit any customer's products/price after ordering, or message queued customers individually or all at once via WhatsApp &amp; SMS.</small>
+          <small style="color:var(--text-muted);">Edit any customer's products/price after ordering, or message queued customers individually or all at once via WhatsApp &amp; Email.</small>
         </div>
         <div style="display:flex; flex-wrap:wrap; gap:0.5rem;">
           <button id="openBulkMessageBtn" type="button" class="btn btn-whatsapp btn-sm" ${counts.queue === 0 && filteredOrders.length === 0 ? "disabled" : ""}>
@@ -132,9 +141,11 @@ export function renderOrdersTab(container, state) {
                    ${filteredOrders
                      .map((o) => {
                        const phone = o.shipping?.phone || "";
+                       const email = getOrderEmail(o);
                        const quickMsg = renderOrderMessageTemplate(MESSAGE_PRESETS[0].text, o);
+                       const quickSubject = renderOrderMessageTemplate(MESSAGE_PRESETS[0].subject, o);
                        const waHref = phone ? buildWhatsAppUrl(phone, quickMsg) : "";
-                       const smsHref = phone ? buildSmsUrl(phone, quickMsg) : "";
+                       const emailHref = email ? buildEmailUrl(email, quickSubject, quickMsg) : "";
 
                        return `
                        <tr>
@@ -147,6 +158,7 @@ export function renderOrdersTab(container, state) {
                          <td>
                            <strong>${escapeHtml(o.shipping?.name || "")}</strong>
                            <div style="font-size:0.82rem;">${escapeHtml(phone || "No phone")}</div>
+                           ${email ? `<div style="font-size:0.78rem; color:#1d5bbf;">${escapeHtml(email)}</div>` : ""}
                            <div style="font-size:0.78rem; font-weight:600; color:var(--brand-green-800);">${escapeHtml(o.shipping?.zoneLabel || getZoneLabel(o.shipping?.zone))} (${o.deliveryFee === 0 ? "Free" : formatBDT(o.deliveryFee)})</div>
                            <div style="font-size:0.8rem; color:var(--text-muted); max-width:220px;">${escapeHtml(o.shipping?.address || "")}</div>
                          </td>
@@ -159,7 +171,7 @@ export function renderOrdersTab(container, state) {
                                  <span style="color:var(--text-muted); font-size:0.78rem;">@ ${formatBDT(i.unitPrice ?? i.price)}</span>
                                  ${
                                    i.selectedGift
-                                     ? `<div style="font-size:0.78rem; color:var(--brand-gold-600); padding-left:0.6rem;">🎁 ${escapeHtml(i.selectedGift.name)} (+${formatBDT(i.selectedGift.extraPrice)})</div>`
+                                     ? `<div style="font-size:0.78rem; color:var(--brand-gold-600); padding-left:0.6rem;">🎁 ${escapeHtml(i.selectedGift.name)}${i.selectedGift.weightLabel ? ` (${escapeHtml(i.selectedGift.weightLabel)})` : ""} (+${formatBDT(i.selectedGift.extraPrice)})</div>`
                                      : ""
                                  }
                                </div>`
@@ -170,7 +182,7 @@ export function renderOrdersTab(container, state) {
                            ${o.adminNote ? `<div style="font-size:0.78rem; color:var(--brand-green-900); background:var(--brand-green-50); padding:0.25rem 0.45rem; border-radius:4px; margin-top:0.3rem;">Note: ${escapeHtml(o.adminNote)}</div>` : ""}
                          </td>
                          <td><strong>${formatBDT(o.total)}</strong></td>
-                         <td style="min-width:190px;">
+                         <td style="min-width:195px;">
                            <select class="select" data-order-status="${escapeHtml(o.id)}" style="min-width:140px; padding:0.45rem 0.6rem;">
                              ${["pending", "confirmed", "shipped", "delivered", "cancelled"]
                                .map((s) => `<option value="${s}" ${o.status === s ? "selected" : ""}>${s}</option>`)
@@ -185,8 +197,8 @@ export function renderOrdersTab(container, state) {
                                  : ""
                              }
                              ${
-                               smsHref
-                                 ? `<a href="${escapeHtml(smsHref)}" class="btn btn-sms btn-sm" title="Quick SMS">SMS</a>`
+                               emailHref
+                                 ? `<a href="${escapeHtml(emailHref)}" class="btn btn-email btn-sm" title="Quick Email">Email</a>`
                                  : ""
                              }
                            </div>
@@ -230,7 +242,7 @@ export function renderOrdersTab(container, state) {
     })
   );
 
-  // Individual Message Modal (WhatsApp + SMS)
+  // Individual Message Modal (WhatsApp + Email)
   container.querySelectorAll("[data-msg-order]").forEach((btn) =>
     btn.addEventListener("click", () => {
       const order = allOrders.find((o) => o.id === btn.dataset.msgOrder);
@@ -264,8 +276,10 @@ export function openEditOrderModal(order, products = [], publicSettings = null) 
     qty: Math.max(1, Number(i.qty || 1)),
     selectedGift: i.selectedGift
       ? {
-          id: i.selectedGift.id || "custom-gift",
+          id: i.selectedGift.id || i.selectedGift.productId || "custom-gift",
+          productId: i.selectedGift.productId || "",
           name: i.selectedGift.name || "",
+          weightLabel: i.selectedGift.weightLabel || "",
           extraPrice: Number(i.selectedGift.extraPrice || 0),
         }
       : null,
@@ -279,6 +293,7 @@ export function openEditOrderModal(order, products = [], publicSettings = null) 
   let status = order.status || "pending";
   let shipName = order.shipping?.name || "";
   let shipPhone = order.shipping?.phone || "";
+  let shipEmail = getOrderEmail(order);
   let shipAddress = order.shipping?.address || "";
   let adminNote = order.adminNote || "";
 
@@ -388,7 +403,9 @@ export function openEditOrderModal(order, products = [], publicSettings = null) 
         } else {
           items[i].selectedGift = {
             id: items[i].selectedGift?.id || `gift-${i}`,
+            productId: items[i].selectedGift?.productId || "",
             name: val,
+            weightLabel: items[i].selectedGift?.weightLabel || "",
             extraPrice: items[i].selectedGift?.extraPrice || 0,
           };
         }
@@ -414,9 +431,15 @@ export function openEditOrderModal(order, products = [], publicSettings = null) 
     updateSummaryDom();
   }
 
+  const sortedCatalog = [...products].sort(
+    (a, b) =>
+      (Number(a.sortOrder) || 9999) - (Number(b.sortOrder) || 9999) ||
+      (a.nameEn || a.nameBn || "").localeCompare(b.nameEn || b.nameBn || "") ||
+      Number(a.weightGrams || 0) - Number(b.weightGrams || 0)
+  );
+
   bodyEl.innerHTML = `
     <form id="editOrderForm">
-      <!-- Ordered Products -->
       <div class="form-group">
         <label>Ordered Products (Edit name, weight, unit price, quantity, or gift add-on)</label>
         <div id="eoItemsWrap"></div>
@@ -424,7 +447,7 @@ export function openEditOrderModal(order, products = [], publicSettings = null) 
         <div style="display:flex; flex-wrap:wrap; gap:0.5rem; margin-top:0.5rem;">
           <select id="eoCatalogSelect" class="select" style="flex:1; min-width:200px;">
             <option value="">-- Add product from catalog --</option>
-            ${products
+            ${sortedCatalog
               .map((p) => {
                 const { sellingPrice } = getProductPricing(p);
                 return `<option value="${escapeHtml(p.id)}">${escapeHtml(p.nameBn)} (${escapeHtml(p.weightLabel)}) — ${formatBDT(sellingPrice)}</option>`;
@@ -438,7 +461,6 @@ export function openEditOrderModal(order, products = [], publicSettings = null) 
 
       <hr style="border:none; border-top:1px solid var(--border-light); margin:1rem 0;" />
 
-      <!-- Pricing & Delivery Adjustments -->
       <div class="form-row">
         <div class="form-group">
           <label for="eoZone">Delivery Option</label>
@@ -480,7 +502,6 @@ export function openEditOrderModal(order, products = [], publicSettings = null) 
         </div>
       </div>
 
-      <!-- Customer Info -->
       <div class="form-row">
         <div class="form-group">
           <label for="eoShipName">Customer Name</label>
@@ -490,6 +511,11 @@ export function openEditOrderModal(order, products = [], publicSettings = null) 
           <label for="eoShipPhone">Phone / WhatsApp</label>
           <input id="eoShipPhone" class="input" type="tel" required value="${escapeHtml(shipPhone)}" />
         </div>
+      </div>
+
+      <div class="form-group">
+        <label for="eoShipEmail">Customer Email (Optional)</label>
+        <input id="eoShipEmail" class="input" type="email" placeholder="customer@example.com" value="${escapeHtml(shipEmail)}" />
       </div>
 
       <div class="form-group">
@@ -590,6 +616,7 @@ export function openEditOrderModal(order, products = [], publicSettings = null) 
         shipping: {
           name: document.getElementById("eoShipName").value,
           phone: document.getElementById("eoShipPhone").value,
+          email: document.getElementById("eoShipEmail").value,
           address: document.getElementById("eoShipAddress").value,
           zone: document.getElementById("eoZone").value,
           note: order.shipping?.note || "",
@@ -620,7 +647,7 @@ export function openEditOrderModal(order, products = [], publicSettings = null) 
   });
 }
 
-// ==================== INDIVIDUAL CUSTOMER MESSAGE MODAL (WHATSAPP + SMS) ====================
+// ==================== INDIVIDUAL CUSTOMER MESSAGE MODAL (WHATSAPP + EMAIL) ====================
 
 export function openIndividualMessageModal(order, presetId = null) {
   const { backdrop, titleEl, bodyEl } = getActionModalEls();
@@ -629,6 +656,7 @@ export function openIndividualMessageModal(order, presetId = null) {
   const orderId = order.orderId || order.id;
   const name = order.shipping?.name || "Customer";
   const phone = order.shipping?.phone || "";
+  const email = getOrderEmail(order);
   const defaultPreset =
     MESSAGE_PRESETS.find((p) => p.id === presetId) ||
     (order.shipping?.zone === "campus_pickup" ? MESSAGE_PRESETS[1] : MESSAGE_PRESETS[0]);
@@ -637,7 +665,7 @@ export function openIndividualMessageModal(order, presetId = null) {
 
   bodyEl.innerHTML = `
     <div style="margin-bottom:0.85rem; padding:0.75rem; border-radius:var(--radius-sm); background:var(--brand-cream); border:1px solid var(--border-light); font-size:0.86rem;">
-      <strong>${escapeHtml(name)}</strong> &bull; ${escapeHtml(phone || "No phone number")}
+      <strong>${escapeHtml(name)}</strong> &bull; ${escapeHtml(phone || "No phone")} ${email ? `&bull; <span style="color:#1d5bbf;">${escapeHtml(email)}</span>` : "&bull; <span style="color:var(--text-muted);">No email saved</span>"}
       <div style="color:var(--text-muted); margin-top:0.2rem;">
         Order: <strong>${escapeHtml(orderId)}</strong> &bull; Total: <strong>${formatBDT(order.total)}</strong> &bull; Status: <span class="status-pill status-${escapeHtml(order.status || "pending")}">${escapeHtml(order.status || "pending")}</span>
       </div>
@@ -653,7 +681,12 @@ export function openIndividualMessageModal(order, presetId = null) {
     </div>
 
     <div class="form-group">
-      <label for="indMsgText">Message Text (Editable)</label>
+      <label for="indMsgSubject">Email Subject</label>
+      <input id="indMsgSubject" class="input" type="text" value="${escapeHtml(renderOrderMessageTemplate(defaultPreset.subject, order))}" />
+    </div>
+
+    <div class="form-group">
+      <label for="indMsgText">Message Body (Editable)</label>
       <textarea id="indMsgText" class="textarea" rows="5">${escapeHtml(renderOrderMessageTemplate(defaultPreset.text, order))}</textarea>
     </div>
 
@@ -661,31 +694,34 @@ export function openIndividualMessageModal(order, presetId = null) {
       <a id="indWaSendBtn" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-whatsapp ${!phone ? "hidden" : ""}">
         💬 Send on WhatsApp
       </a>
-      <a id="indSmsSendBtn" href="#" class="btn btn-sms ${!phone ? "hidden" : ""}">
-        📱 Send via SMS
+      <a id="indEmailSendBtn" href="#" class="btn btn-email ${!email ? "hidden" : ""}">
+        ✉️ Send via Email
       </a>
       <button id="indCopyBtn" type="button" class="btn btn-outline">Copy Text</button>
     </div>
-    ${!phone ? `<p style="color:var(--danger-600); font-size:0.84rem; margin-top:0.6rem;">No phone number saved on this order.</p>` : ""}
+    ${!phone && !email ? `<p style="color:var(--danger-600); font-size:0.84rem; margin-top:0.6rem;">No phone or email saved on this order. Click Edit to add contact details.</p>` : ""}
   `;
 
   function syncLinks() {
+    const subject = document.getElementById("indMsgSubject")?.value || "";
     const text = document.getElementById("indMsgText")?.value || "";
     const waBtn = document.getElementById("indWaSendBtn");
-    const smsBtn = document.getElementById("indSmsSendBtn");
+    const emailBtn = document.getElementById("indEmailSendBtn");
     if (waBtn && phone) waBtn.href = buildWhatsAppUrl(phone, text);
-    if (smsBtn && phone) smsBtn.href = buildSmsUrl(phone, text);
+    if (emailBtn && email) emailBtn.href = buildEmailUrl(email, subject, text);
   }
 
   syncLinks();
   backdrop.classList.remove("hidden");
 
+  document.getElementById("indMsgSubject")?.addEventListener("input", syncLinks);
   document.getElementById("indMsgText")?.addEventListener("input", syncLinks);
 
   bodyEl.querySelectorAll("[data-ind-preset]").forEach((btn) =>
     btn.addEventListener("click", () => {
       const preset = MESSAGE_PRESETS.find((p) => p.id === btn.dataset.indPreset);
       if (preset) {
+        document.getElementById("indMsgSubject").value = renderOrderMessageTemplate(preset.subject, order);
         document.getElementById("indMsgText").value = renderOrderMessageTemplate(preset.text, order);
         syncLinks();
       }
@@ -703,26 +739,27 @@ export function openIndividualMessageModal(order, presetId = null) {
   });
 }
 
-// ==================== BULK QUEUE MESSAGING MODAL (MESSAGE ALL IN QUEUE — WHATSAPP & SMS) ====================
+// ==================== BULK QUEUE MESSAGING MODAL (MESSAGE ALL IN QUEUE — WHATSAPP & EMAIL) ====================
 
 export function openBulkMessageModal(allOrders = [], initialFilter = "queue") {
   const { backdrop, titleEl, bodyEl } = getActionModalEls();
   if (!backdrop || !bodyEl) return;
 
   let queueFilter = initialFilter || "queue";
+  let subjectTemplate = MESSAGE_PRESETS[0].subject;
   let templateText = MESSAGE_PRESETS[0].text;
   const sentIds = new Set();
 
-  titleEl.textContent = "Message All Customers in Queue (WhatsApp / SMS)";
+  titleEl.textContent = "Message All Customers in Queue (WhatsApp / Email)";
 
   function getTargets() {
-    return filterOrdersByQueue(allOrders, queueFilter).filter((o) => Boolean(o.shipping?.phone));
+    return filterOrdersByQueue(allOrders, queueFilter).filter(
+      (o) => Boolean(o.shipping?.phone || getOrderEmail(o))
+    );
   }
 
-  function renderBulkView() {
-    const targets = getTargets();
-    const phones = targets.map((o) => o.shipping.phone);
-    const genericBroadcastText = templateText
+  function buildGeneric(str) {
+    return String(str || "")
       .replace(/\{name\}/gi, "গ্রাহক")
       .replace(/\{orderId\}/gi, "আপনার অর্ডার")
       .replace(/\{items\}/gi, "অর্ডারকৃত পণ্য")
@@ -730,9 +767,18 @@ export function openBulkMessageModal(allOrders = [], initialFilter = "queue") {
       .replace(/\{status\}/gi, "আপডেট")
       .replace(/\{delivery\}/gi, "ডেলিভারি")
       .replace(/\{address\}/gi, "");
+  }
 
-    const bulkSmsHref = buildBulkSmsUrl(phones, genericBroadcastText);
-    const remainingCount = targets.filter((o) => !sentIds.has(o.id)).length;
+  function renderBulkView() {
+    const targets = getTargets();
+    const waTargets = targets.filter((o) => Boolean(o.shipping?.phone));
+    const uniqueEmails = Array.from(new Set(targets.map(getOrderEmail).filter(Boolean)));
+    const bulkEmailHref = buildBulkBccEmailUrl(
+      uniqueEmails,
+      buildGeneric(subjectTemplate),
+      buildGeneric(templateText)
+    );
+    const remainingWaCount = waTargets.filter((o) => !sentIds.has(o.id)).length;
 
     bodyEl.innerHTML = `
       <div class="form-row">
@@ -759,56 +805,72 @@ export function openBulkMessageModal(allOrders = [], initialFilter = "queue") {
       </div>
 
       <div class="form-group">
+        <label for="bulkSubjectText">Email Subject Template</label>
+        <input id="bulkSubjectText" class="input" type="text" value="${escapeHtml(subjectTemplate)}" />
+      </div>
+
+      <div class="form-group">
         <label for="bulkTemplateText">Message Template (Personalized automatically for each customer)</label>
         <textarea id="bulkTemplateText" class="textarea" rows="3">${escapeHtml(templateText)}</textarea>
         <div class="placeholder-hint">Placeholders: <code>{name}</code>, <code>{orderId}</code>, <code>{items}</code>, <code>{total}</code>, <code>{status}</code>, <code>{delivery}</code></div>
       </div>
 
       <div style="display:flex; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.85rem;">
-        <button id="bulkNextWaBtn" type="button" class="btn btn-whatsapp btn-sm" ${remainingCount === 0 ? "disabled" : ""}>
-          💬 Open Next WhatsApp (${remainingCount} left)
+        <button id="bulkNextWaBtn" type="button" class="btn btn-whatsapp btn-sm" ${remainingWaCount === 0 ? "disabled" : ""}>
+          💬 Open Next WhatsApp (${remainingWaCount} left)
         </button>
         ${
-          bulkSmsHref
-            ? `<a id="bulkSmsAllBtn" href="${escapeHtml(bulkSmsHref)}" class="btn btn-sms btn-sm">📱 SMS All (${targets.length})</a>`
-            : ""
+          bulkEmailHref
+            ? `<a id="bulkEmailAllBtn" href="${escapeHtml(bulkEmailHref)}" class="btn btn-email btn-sm">✉️ Email All via BCC (${uniqueEmails.length})</a>`
+            : `<button type="button" class="btn btn-email btn-sm" disabled>✉️ Email All (0 emails)</button>`
         }
-        <button id="bulkCopyNumbersBtn" type="button" class="btn btn-outline btn-sm" ${targets.length === 0 ? "disabled" : ""}>
-          📋 Copy All Numbers (${targets.length})
+        <button id="bulkCopyEmailsBtn" type="button" class="btn btn-outline btn-sm" ${uniqueEmails.length === 0 ? "disabled" : ""}>
+          📋 Copy All Emails (${uniqueEmails.length})
         </button>
       </div>
 
       <div style="font-size:0.82rem; font-weight:700; color:var(--brand-green-900);">
-        Queue Recipients (${targets.length} with phone &bull; ${sentIds.size} marked sent)
+        Queue Recipients (${targets.length} total &bull; ${uniqueEmails.length} with email &bull; ${sentIds.size} marked sent)
       </div>
 
       <div class="msg-queue-list">
         ${
           targets.length === 0
-            ? `<p style="color:var(--text-muted); font-size:0.88rem; padding:0.75rem 0;">No customers with phone numbers in this queue.</p>`
+            ? `<p style="color:var(--text-muted); font-size:0.88rem; padding:0.75rem 0;">No customers with phone or email in this queue.</p>`
             : targets
                 .map((o) => {
+                  const phone = o.shipping?.phone || "";
+                  const email = getOrderEmail(o);
                   const personalized = renderOrderMessageTemplate(templateText, o);
-                  const waUrl = buildWhatsAppUrl(o.shipping.phone, personalized);
-                  const smsUrl = buildSmsUrl(o.shipping.phone, personalized);
+                  const personalizedSubj = renderOrderMessageTemplate(subjectTemplate, o);
+                  const waUrl = phone ? buildWhatsAppUrl(phone, personalized) : "";
+                  const emailUrl = email ? buildEmailUrl(email, personalizedSubj, personalized) : "";
                   const isSent = sentIds.has(o.id);
 
                   return `
-                  <div class="msg-queue-row ${isSent ? "sent" : ""}">
+                  <div class="msg-queue-row ${isSent ? "sent" : ""}" data-bulk-order-id="${escapeHtml(o.id)}">
                     <div>
-                      <strong>${escapeHtml(o.shipping.name || "Customer")}</strong>
+                      <strong>${escapeHtml(o.shipping?.name || "Customer")}</strong>
                       <span class="status-pill status-${escapeHtml(o.status || "pending")}" style="margin-left:0.35rem;">${escapeHtml(o.status || "pending")}</span>
                       <div style="font-size:0.78rem; color:var(--text-muted);">
-                        ${escapeHtml(o.orderId || o.id)} &bull; ${escapeHtml(o.shipping.phone)} &bull; ${formatBDT(o.total)}
+                        ${escapeHtml(o.orderId || o.id)} &bull; ${escapeHtml(phone || "No phone")} ${email ? `&bull; ${escapeHtml(email)}` : ""} &bull; ${formatBDT(o.total)}
                       </div>
                     </div>
                     <div style="display:flex; gap:0.4rem; align-items:center;">
-                      <a href="${escapeHtml(waUrl)}" target="_blank" rel="noopener noreferrer" class="btn btn-whatsapp btn-sm" data-mark-sent="${escapeHtml(o.id)}">
-                        ${isSent ? "✓ WA Again" : "WhatsApp"}
-                      </a>
-                      <a href="${escapeHtml(smsUrl)}" class="btn btn-sms btn-sm" data-mark-sent="${escapeHtml(o.id)}">
-                        SMS
-                      </a>
+                      ${
+                        waUrl
+                          ? `<a href="${escapeHtml(waUrl)}" target="_blank" rel="noopener noreferrer" class="btn btn-whatsapp btn-sm" data-bulk-wa="${escapeHtml(o.id)}" data-mark-sent="${escapeHtml(o.id)}">
+                               ${isSent ? "✓ WA Again" : "WhatsApp"}
+                             </a>`
+                          : ""
+                      }
+                      ${
+                        emailUrl
+                          ? `<a href="${escapeHtml(emailUrl)}" class="btn btn-email btn-sm" data-bulk-email="${escapeHtml(o.id)}" data-mark-sent="${escapeHtml(o.id)}">
+                               Email
+                             </a>`
+                          : `<span style="font-size:0.74rem; color:var(--text-muted);">No email</span>`
+                      }
                     </div>
                   </div>`;
                 })
@@ -817,40 +879,46 @@ export function openBulkMessageModal(allOrders = [], initialFilter = "queue") {
       </div>
     `;
 
+    function refreshDynamicLinks() {
+      const emailAllEl = document.getElementById("bulkEmailAllBtn");
+      if (emailAllEl && uniqueEmails.length > 0) {
+        emailAllEl.href = buildBulkBccEmailUrl(
+          uniqueEmails,
+          buildGeneric(subjectTemplate),
+          buildGeneric(templateText)
+        );
+      }
+      targets.forEach((order) => {
+        const msg = renderOrderMessageTemplate(templateText, order);
+        const subj = renderOrderMessageTemplate(subjectTemplate, order);
+        const waLink = bodyEl.querySelector(`a[data-bulk-wa="${CSS.escape(order.id)}"]`);
+        const emLink = bodyEl.querySelector(`a[data-bulk-email="${CSS.escape(order.id)}"]`);
+        if (waLink && order.shipping?.phone) waLink.href = buildWhatsAppUrl(order.shipping.phone, msg);
+        const em = getOrderEmail(order);
+        if (emLink && em) emLink.href = buildEmailUrl(em, subj, msg);
+      });
+    }
+
     document.getElementById("bulkQueueSelect")?.addEventListener("change", (e) => {
       queueFilter = e.target.value;
       renderBulkView();
     });
 
+    document.getElementById("bulkSubjectText")?.addEventListener("input", (e) => {
+      subjectTemplate = e.target.value;
+      refreshDynamicLinks();
+    });
+
     document.getElementById("bulkTemplateText")?.addEventListener("input", (e) => {
       templateText = e.target.value;
-      // Refresh recipient links dynamically without stealing textarea focus
-      const smsAllEl = document.getElementById("bulkSmsAllBtn");
-      if (smsAllEl) {
-        const generic = templateText
-          .replace(/\{name\}/gi, "গ্রাহক")
-          .replace(/\{orderId\}/gi, "আপনার অর্ডার")
-          .replace(/\{items\}/gi, "অর্ডারকৃত পণ্য")
-          .replace(/\{total\}/gi, "নির্ধারিত বিল")
-          .replace(/\{status\}/gi, "আপডেট")
-          .replace(/\{delivery\}/gi, "ডেলিভারি")
-          .replace(/\{address\}/gi, "");
-        smsAllEl.href = buildBulkSmsUrl(phones, generic);
-      }
-      bodyEl.querySelectorAll(".msg-queue-row").forEach((row, idx) => {
-        const order = targets[idx];
-        if (!order) return;
-        const msg = renderOrderMessageTemplate(templateText, order);
-        const links = row.querySelectorAll("a[data-mark-sent]");
-        if (links[0]) links[0].href = buildWhatsAppUrl(order.shipping.phone, msg);
-        if (links[1]) links[1].href = buildSmsUrl(order.shipping.phone, msg);
-      });
+      refreshDynamicLinks();
     });
 
     bodyEl.querySelectorAll("[data-bulk-preset]").forEach((btn) =>
       btn.addEventListener("click", () => {
         const preset = MESSAGE_PRESETS.find((p) => p.id === btn.dataset.bulkPreset);
         if (preset) {
+          subjectTemplate = preset.subject;
           templateText = preset.text;
           renderBulkView();
         }
@@ -865,7 +933,7 @@ export function openBulkMessageModal(allOrders = [], initialFilter = "queue") {
     );
 
     document.getElementById("bulkNextWaBtn")?.addEventListener("click", () => {
-      const nextOrder = targets.find((o) => !sentIds.has(o.id));
+      const nextOrder = waTargets.find((o) => !sentIds.has(o.id));
       if (!nextOrder) return;
       const personalized = renderOrderMessageTemplate(templateText, nextOrder);
       window.open(buildWhatsAppUrl(nextOrder.shipping.phone, personalized), "_blank", "noopener,noreferrer");
@@ -873,13 +941,12 @@ export function openBulkMessageModal(allOrders = [], initialFilter = "queue") {
       renderBulkView();
     });
 
-    document.getElementById("bulkCopyNumbersBtn")?.addEventListener("click", async () => {
-      const uniqueNums = Array.from(new Set(phones.map(normalizePhoneForSms).filter(Boolean))).join(", ");
+    document.getElementById("bulkCopyEmailsBtn")?.addEventListener("click", async () => {
       try {
-        await navigator.clipboard.writeText(uniqueNums);
-        showToast(`Copied ${targets.length} phone number(s).`, "success");
+        await navigator.clipboard.writeText(uniqueEmails.join(", "));
+        showToast(`Copied ${uniqueEmails.length} email address(es).`, "success");
       } catch {
-        showToast("Could not copy numbers.", "error");
+        showToast("Could not copy emails.", "error");
       }
     });
   }

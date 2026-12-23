@@ -1,5 +1,5 @@
 import { BRAND, DELIVERY_ZONES } from "../config/brand.js";
-import { normalizeBangladeshPhoneForWa, sanitizePhone } from "./sanitize.js";
+import { normalizeBangladeshPhoneForWa } from "./sanitize.js";
 
 export function formatBDT(amount) {
   const safe = Math.max(0, Math.round(Number(amount) || 0));
@@ -52,9 +52,10 @@ export function getZoneLabel(zone) {
 
 export function getProductPricing(product) {
   const actualPrice = Number(product?.actualPrice || product?.price || 0);
-  const rawOffer = product?.offerPrice !== null && product?.offerPrice !== undefined && product?.offerPrice !== ""
-    ? Number(product.offerPrice)
-    : null;
+  const rawOffer =
+    product?.offerPrice !== null && product?.offerPrice !== undefined && product?.offerPrice !== ""
+      ? Number(product.offerPrice)
+      : null;
   const hasOffer = Number.isFinite(rawOffer) && rawOffer > 0 && rawOffer < actualPrice;
   const sellingPrice = hasOffer ? rawOffer : actualPrice;
   const discountPercent = hasOffer ? Math.round(((actualPrice - rawOffer) / actualPrice) * 100) : 0;
@@ -77,29 +78,27 @@ export function buildWhatsAppUrl(phone, message = "") {
   return `https://wa.me/${cleanPhone}${encoded ? `?text=${encoded}` : ""}`;
 }
 
-export function normalizePhoneForSms(phone) {
-  const clean = sanitizePhone(phone || "");
-  if (!clean) return "";
-  const digits = clean.replace(/[^0-9]/g, "");
-  if (digits.startsWith("880")) return `+${digits}`;
-  if (digits.startsWith("0")) return digits;
-  return clean;
+export function normalizeEmail(email) {
+  const clean = String(email || "").trim().toLowerCase();
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean) ? clean : "";
 }
 
-export function buildSmsUrl(phone, message = "") {
-  const clean = normalizePhoneForSms(phone);
+export function buildEmailUrl(email, subject = "", body = "") {
+  const clean = normalizeEmail(email);
   if (!clean) return "";
-  const encoded = encodeURIComponent(message);
-  return `sms:${clean}${encoded ? `?body=${encoded}` : ""}`;
+  const params = [];
+  if (subject) params.push(`subject=${encodeURIComponent(subject)}`);
+  if (body) params.push(`body=${encodeURIComponent(body)}`);
+  return `mailto:${clean}${params.length ? `?${params.join("&")}` : ""}`;
 }
 
-export function buildBulkSmsUrl(phones = [], message = "") {
-  const unique = Array.from(
-    new Set(phones.map(normalizePhoneForSms).filter(Boolean))
-  );
+export function buildBulkBccEmailUrl(emails = [], subject = "", body = "") {
+  const unique = Array.from(new Set(emails.map(normalizeEmail).filter(Boolean)));
   if (unique.length === 0) return "";
-  const encoded = encodeURIComponent(message);
-  return `sms:${unique.join(",")}${encoded ? `?body=${encoded}` : ""}`;
+  const params = [`bcc=${encodeURIComponent(unique.join(","))}`];
+  if (subject) params.push(`subject=${encodeURIComponent(subject)}`);
+  if (body) params.push(`body=${encodeURIComponent(body)}`);
+  return `mailto:?${params.join("&")}`;
 }
 
 export function renderOrderMessageTemplate(template, order) {
@@ -111,7 +110,9 @@ export function renderOrderMessageTemplate(template, order) {
   const address = order?.shipping?.address || "";
   const itemsSummary = (order?.items || [])
     .map((i) => {
-      const g = i.selectedGift ? ` + ${i.selectedGift.name}` : "";
+      const g = i.selectedGift
+        ? ` + ${i.selectedGift.name}${i.selectedGift.weightLabel ? ` (${i.selectedGift.weightLabel})` : ""}`
+        : "";
       return `${i.nameBn || i.nameEn} (${i.weightLabel || ""})${g} x${i.qty}`;
     })
     .join(", ");

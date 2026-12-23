@@ -187,7 +187,13 @@ function renderProductsTab(container, state) {
             </tr>
           </thead>
           <tbody>
-            ${state.products
+            ${[...state.products]
+              .sort(
+                (a, b) =>
+                  (Number(a.sortOrder) || 9999) - (Number(b.sortOrder) || 9999) ||
+                  (a.nameEn || a.nameBn || "").localeCompare(b.nameEn || b.nameBn || "") ||
+                  Number(a.weightGrams || 0) - Number(b.weightGrams || 0)
+              )
               .map((p) => {
                 const { actualPrice, sellingPrice, hasOffer } = getProductPricing(p);
                 const imgs = getProductImages(p);
@@ -250,13 +256,13 @@ function renderProductsTab(container, state) {
   );
 
   document.getElementById("openAddProductBtn")?.addEventListener("click", () =>
-    openProductModal(null, state.categories)
+    openProductModal(null, state.categories, state.products)
   );
 
   container.querySelectorAll("[data-edit-prod]").forEach((btn) =>
     btn.addEventListener("click", () => {
       const prod = state.products.find((p) => p.id === btn.dataset.editProd);
-      if (prod) openProductModal(prod, state.categories);
+      if (prod) openProductModal(prod, state.categories, state.products);
     })
   );
 
@@ -273,7 +279,7 @@ function renderProductsTab(container, state) {
   );
 }
 
-function openProductModal(product, categories = []) {
+function openProductModal(product, categories = [], allProducts = []) {
   const backdrop = document.getElementById("adminProductModalBackdrop");
   const titleEl = document.getElementById("adminProductModalTitle");
   const body = document.getElementById("adminProductModalBody");
@@ -359,13 +365,35 @@ function openProductModal(product, categories = []) {
         <div id="adminImagesPreviewGrid" class="admin-img-grid"></div>
       </div>
 
-      <!-- Per-Product Gift Items Builder -->
+      <!-- Per-Product Gift Items Builder (Select from Available Products) -->
       <div class="form-group">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.4rem;">
-          <label style="margin:0;">Gift Items List (Optional Paid Add-ons)</label>
-          <button id="addGiftOptionRowBtn" type="button" class="btn btn-outline btn-sm">+ Add Gift Item</button>
+          <label style="margin:0;">Gift Items List (Select from Available Products)</label>
+          <button id="addCustomGiftRowBtn" type="button" class="btn btn-outline btn-sm">+ Custom Label</button>
         </div>
-        <small style="color:var(--text-muted); margin-bottom:0.5rem;">Customers can select any ONE gift item from this list by paying its extra cost.</small>
+        <small style="color:var(--text-muted); display:block; margin-bottom:0.55rem;">
+          Choose any available product below, enter the extra cost customers pay to include it as a gift item, and click Add Gift.
+        </small>
+        <div style="display:grid; grid-template-columns:1fr 120px auto; gap:0.5rem; margin-bottom:0.65rem;">
+          <select id="giftProductPicker" class="select">
+            <option value="">-- Select an available product --</option>
+            ${[...allProducts]
+              .filter((p) => p.active !== false && p.id !== product?.id)
+              .sort(
+                (a, b) =>
+                  (Number(a.sortOrder) || 9999) - (Number(b.sortOrder) || 9999) ||
+                  (a.nameEn || a.nameBn || "").localeCompare(b.nameEn || b.nameBn || "") ||
+                  Number(a.weightGrams || 0) - Number(b.weightGrams || 0)
+              )
+              .map((p) => {
+                const { sellingPrice } = getProductPricing(p);
+                return `<option value="${escapeHtml(p.id)}">${escapeHtml(p.nameBn)} — ${escapeHtml(p.weightLabel)} (${formatBDT(sellingPrice)})</option>`;
+              })
+              .join("")}
+          </select>
+          <input id="giftExtraPriceInput" class="input" type="number" min="0" value="30" placeholder="Extra ৳" aria-label="Gift extra price in BDT" />
+          <button id="addSelectedGiftBtn" type="button" class="btn btn-primary btn-sm">+ Add Gift</button>
+        </div>
         <div id="adminGiftOptionsBuilder"></div>
       </div>
 
@@ -449,7 +477,14 @@ function openProductModal(product, categories = []) {
       .map(
         (g, idx) => `
         <div class="gift-builder-row">
-          <input class="input" type="text" data-gift-name="${idx}" placeholder="Gift item name (e.g. Wooden Honey Dipper)" value="${escapeHtml(g.name || "")}" />
+          ${
+            g.productId
+              ? `<div style="display:flex; align-items:center; justify-content:space-between; gap:0.5rem; padding:0.45rem 0.65rem; border:1px solid var(--border-light); border-radius:6px; background:var(--brand-cream);">
+                   <strong style="font-family:var(--font-bn); font-size:0.9rem;">${escapeHtml(g.name)}</strong>
+                   ${g.weightLabel ? `<span class="tag tag-weight">${escapeHtml(g.weightLabel)}</span>` : ""}
+                 </div>`
+              : `<input class="input" type="text" data-gift-name="${idx}" placeholder="Custom gift item name" value="${escapeHtml(g.name || "")}" />`
+          }
           <input class="input" type="number" min="0" data-gift-price="${idx}" placeholder="Extra ৳" value="${g.extraPrice ?? 0}" />
           <button type="button" class="btn btn-danger btn-sm" data-gift-del="${idx}">&times;</button>
         </div>`
@@ -524,11 +559,39 @@ function openProductModal(product, categories = []) {
     renderImagesPreview();
   });
 
-  // Add gift option row
-  document.getElementById("addGiftOptionRowBtn")?.addEventListener("click", () => {
+  // Add gift item from available products dropdown
+  document.getElementById("addSelectedGiftBtn")?.addEventListener("click", () => {
+    const picker = document.getElementById("giftProductPicker");
+    const extraInput = document.getElementById("giftExtraPriceInput");
+    const pickedId = picker?.value;
+    if (!pickedId) {
+      showToast("Please select a product from the list first.", "error");
+      return;
+    }
+    if (giftOptions.some((g) => g.productId === pickedId)) {
+      showToast("That product is already in the gift list.", "info");
+      return;
+    }
+    const chosen = allProducts.find((p) => p.id === pickedId);
+    if (!chosen) return;
+    giftOptions.push({
+      id: chosen.id,
+      productId: chosen.id,
+      name: chosen.nameBn || chosen.nameEn,
+      weightLabel: chosen.weightLabel || "",
+      extraPrice: Math.max(0, Number(extraInput?.value || 0)),
+    });
+    picker.value = "";
+    renderGiftBuilder();
+  });
+
+  // Optional custom non-catalog gift row
+  document.getElementById("addCustomGiftRowBtn")?.addEventListener("click", () => {
     giftOptions.push({
       id: `gift-${Date.now().toString(36)}-${giftOptions.length}`,
+      productId: "",
       name: "",
+      weightLabel: "",
       extraPrice: 30,
     });
     renderGiftBuilder();
@@ -558,6 +621,7 @@ function openProductModal(product, categories = []) {
         images,
         giftOptions: giftOptions.filter((g) => String(g.name || "").trim()),
         description: document.getElementById("pDescription").value,
+        sortOrder: product?.sortOrder ?? 9999,
         active: document.getElementById("pActive").checked,
       });
       showToast(product ? "Product updated." : "Product added.", "success");

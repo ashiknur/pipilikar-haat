@@ -183,7 +183,7 @@ export function renderProductGrid(products, categories, { onAddToCart, onOpenDet
   });
 }
 
-export function openProductDetailModal(product, categories, { onAddToCart }) {
+export function openProductDetailModal(product, categories, { onAddToCart, allProducts = [] }) {
   const backdrop = document.getElementById("productModalBackdrop");
   const titleEl = document.getElementById("productModalTitle");
   const bodyEl = document.getElementById("productModalBody");
@@ -274,16 +274,22 @@ export function openProductDetailModal(product, categories, { onAddToCart }) {
                        <span class="gift-addon-price">+${formatBDT(0)}</span>
                      </label>
                      ${giftOptions
-                       .map(
-                         (g) => `
+                       .map((g) => {
+                         const linked = g.productId ? allProducts.find((ap) => ap.id === g.productId) : null;
+                         const thumb = linked ? sanitizeImageUrl(getProductImages(linked)[0] || "") : "";
+                         const wLbl = g.weightLabel || linked?.weightLabel || "";
+                         return `
                          <label class="gift-addon-option">
                            <span class="gift-addon-left">
                              <input type="radio" name="productGiftOption" value="${escapeHtml(g.id)}" ${selectedGiftId === g.id ? "checked" : ""} />
-                             <span style="font-family:var(--font-bn);">${escapeHtml(g.name)}</span>
+                             ${thumb ? `<img src="${escapeHtml(thumb)}" alt="" style="width:28px; height:28px; border-radius:4px; object-fit:cover; border:1px solid var(--border-light);" />` : ""}
+                             <span style="font-family:var(--font-bn);">
+                               ${escapeHtml(g.name)}${wLbl ? ` <small style="color:var(--text-muted);">(${escapeHtml(wLbl)})</small>` : ""}
+                             </span>
                            </span>
                            <span class="gift-addon-price">+${formatBDT(g.extraPrice)}</span>
-                         </label>`
-                       )
+                         </label>`;
+                       })
                        .join("")}
                    </div>
                  </div>`

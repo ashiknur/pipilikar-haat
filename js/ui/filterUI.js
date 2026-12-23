@@ -72,6 +72,12 @@ export function applyProductFilters(products, state) {
       filtered.sort((a, b) => (a.nameEn || a.nameBn || "").localeCompare(b.nameEn || b.nameBn || ""));
       break;
     default:
+      filtered.sort(
+        (a, b) =>
+          (Number(a.sortOrder) || 9999) - (Number(b.sortOrder) || 9999) ||
+          (a.nameEn || a.nameBn || "").localeCompare(b.nameEn || b.nameBn || "") ||
+          Number(a.weightGrams || 0) - Number(b.weightGrams || 0)
+      );
       break;
   }
 

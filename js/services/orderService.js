@@ -36,6 +36,7 @@ export async function placeOrder({
   const validZones = ["campus_pickup", "inside", "outside"];
   const zone = validZones.includes(shipping.zone) ? shipping.zone : "outside";
   const finalDeliveryFee = zone === "campus_pickup" ? 0 : Math.max(0, Number(deliveryFee) || 0);
+  const customerEmail = String(user?.email || shipping.email || "").trim().toLowerCase().slice(0, 120);
 
   const subtotal = items.reduce((s, i) => s + Number(i.price) * Number(i.qty), 0);
   const discountAmount = discount ? Math.min(subtotal, Math.round(Number(discount.amount) || 0)) : 0;
@@ -45,7 +46,7 @@ export async function placeOrder({
     id: orderId,
     orderId,
     uid: user?.uid || "guest",
-    userEmail: user?.email || "",
+    userEmail: customerEmail,
     items: items.map((i) => ({
       productId: i.productId,
       nameBn: i.nameBn,
@@ -54,8 +55,10 @@ export async function placeOrder({
       unitPrice: Number(i.unitPrice ?? i.price),
       selectedGift: i.selectedGift
         ? {
-            id: String(i.selectedGift.id),
+            id: String(i.selectedGift.id || i.selectedGift.productId || "gift"),
+            productId: String(i.selectedGift.productId || ""),
             name: String(i.selectedGift.name),
+            weightLabel: String(i.selectedGift.weightLabel || ""),
             extraPrice: Number(i.selectedGift.extraPrice || 0),
           }
         : null,
@@ -65,6 +68,7 @@ export async function placeOrder({
     shipping: {
       name: String(shipping.name || "").trim().slice(0, 80),
       phone: String(shipping.phone || "").trim().slice(0, 20),
+      email: customerEmail,
       address: String(shipping.address || "").trim().slice(0, 300),
       zone,
       zoneLabel: getZoneLabel(zone),
@@ -138,7 +142,7 @@ export async function placeOrder({
         userRef,
         {
           uid: user.uid,
-          email: (user.email || "").toLowerCase(),
+          email: customerEmail,
           displayName: baseOrder.shipping.name || user.displayName || "Customer",
           phone: baseOrder.shipping.phone,
           address: baseOrder.shipping.address,
@@ -256,7 +260,7 @@ export async function updateOrderStatus(orderId, status) {
 
 /**
  * Allows Admin to modify a placed order's products, quantities, individual item prices,
- * gift add-ons, delivery fee, discount, manual total override, status, and note.
+ * gift add-ons, delivery fee, discount, manual total override, status, email, and note.
  * Reflects immediately on the user's orders.html page.
  */
 export async function updateOrderByAdmin(orderId, raw) {
@@ -269,6 +273,7 @@ export async function updateOrderByAdmin(orderId, raw) {
   const status = allowedStatuses.includes(raw.status) ? raw.status : "pending";
   const validZones = ["campus_pickup", "inside", "outside"];
   const zone = validZones.includes(raw.shipping?.zone) ? raw.shipping.zone : "outside";
+  const editedEmail = String(raw.shipping?.email ?? raw.userEmail ?? "").trim().toLowerCase().slice(0, 120);
 
   const cleanItems = raw.items.map((item) => {
     const qty = Math.max(1, Math.min(999, Math.round(Number(item.qty) || 1)));
@@ -276,8 +281,10 @@ export async function updateOrderByAdmin(orderId, raw) {
     const selectedGift =
       item.selectedGift && String(item.selectedGift.name || "").trim()
         ? {
-            id: String(item.selectedGift.id || "custom-gift"),
-            name: String(item.selectedGift.name).trim().slice(0, 100),
+            id: String(item.selectedGift.id || item.selectedGift.productId || "custom-gift"),
+            productId: String(item.selectedGift.productId || ""),
+            name: String(item.selectedGift.name).trim().slice(0, 120),
+            weightLabel: String(item.selectedGift.weightLabel || "").trim().slice(0, 40),
             extraPrice: Math.max(0, Math.round(Number(item.selectedGift.extraPrice) || 0)),
           }
         : null;
@@ -319,6 +326,7 @@ export async function updateOrderByAdmin(orderId, raw) {
   const shipping = {
     name: String(raw.shipping?.name || "").trim().slice(0, 80),
     phone: String(raw.shipping?.phone || "").trim().slice(0, 20),
+    email: editedEmail,
     address: String(raw.shipping?.address || "").trim().slice(0, 300),
     zone,
     zoneLabel: getZoneLabel(zone),
@@ -327,6 +335,7 @@ export async function updateOrderByAdmin(orderId, raw) {
 
   const updatePayload = {
     items: cleanItems,
+    userEmail: editedEmail,
     shipping,
     subtotal,
     discount,

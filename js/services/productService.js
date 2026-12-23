@@ -8,7 +8,7 @@ import {
   writeBatch,
 } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js";
 import { db, isFirebaseConfigured, localStore } from "../config/firebase.js";
-import { DEFAULT_PRODUCTS } from "../config/brand.js";
+import { DEFAULT_PRODUCTS, DEFAULT_CATALOG_VERSION } from "../config/brand.js";
 import { formatWeight } from "../utils/format.js";
 import { clampNumber, sanitizeImageUrl } from "../utils/sanitize.js";
 
@@ -16,9 +16,10 @@ const localListeners = new Set();
 
 function normalizeProduct(p) {
   const actualPrice = Number(p.actualPrice || p.price || 0);
-  const rawOffer = p.offerPrice !== null && p.offerPrice !== undefined && p.offerPrice !== ""
-    ? Number(p.offerPrice)
-    : null;
+  const rawOffer =
+    p.offerPrice !== null && p.offerPrice !== undefined && p.offerPrice !== ""
+      ? Number(p.offerPrice)
+      : null;
   const offerPrice = Number.isFinite(rawOffer) && rawOffer > 0 && rawOffer < actualPrice ? rawOffer : null;
   const effectivePrice = offerPrice ?? actualPrice;
 
@@ -32,8 +33,10 @@ function normalizeProduct(p) {
     ? p.giftOptions
         .filter((g) => g && String(g.name || "").trim())
         .map((g, idx) => ({
-          id: String(g.id || `gift-${idx + 1}`).trim(),
-          name: String(g.name).trim().slice(0, 100),
+          id: String(g.id || g.productId || `gift-${idx + 1}`).trim(),
+          productId: String(g.productId || "").trim(),
+          name: String(g.name).trim().slice(0, 120),
+          weightLabel: String(g.weightLabel || "").trim().slice(0, 40),
           extraPrice: clampNumber(g.extraPrice, 0, 100000, 0),
         }))
     : [];
@@ -46,13 +49,18 @@ function normalizeProduct(p) {
     images,
     imageUrl: images[0] || "",
     giftOptions,
+    sortOrder: Number.isFinite(Number(p.sortOrder)) ? Number(p.sortOrder) : 9999,
   };
 }
 
 function getLocalProducts() {
+  const savedVersion = localStore.get("catalog_version", 1);
   const saved = localStore.get("products", null);
-  if (Array.isArray(saved) && saved.length > 0) return saved.map(normalizeProduct);
+  if (savedVersion >= DEFAULT_CATALOG_VERSION && Array.isArray(saved) && saved.length > 0) {
+    return saved.map(normalizeProduct);
+  }
   localStore.set("products", DEFAULT_PRODUCTS);
+  localStore.set("catalog_version", DEFAULT_CATALOG_VERSION);
   return DEFAULT_PRODUCTS.map(normalizeProduct);
 }
 
@@ -111,8 +119,10 @@ export async function saveProduct(raw) {
     .map((g, idx) => ({
       id:
         (g.id && String(g.id).trim()) ||
-        `gift-${Date.now().toString(36)}-${idx}`,
-      name: String(g.name).trim().slice(0, 100),
+        (g.productId ? String(g.productId).trim() : `gift-${Date.now().toString(36)}-${idx}`),
+      productId: String(g.productId || "").trim(),
+      name: String(g.name).trim().slice(0, 120),
+      weightLabel: String(g.weightLabel || "").trim().slice(0, 40),
       extraPrice: clampNumber(g.extraPrice, 0, 100000, 0),
     }));
 
@@ -138,6 +148,7 @@ export async function saveProduct(raw) {
     imageUrl: cleanImages[0] || "",
     giftOptions: cleanGifts,
     description: String(raw.description || "").trim().slice(0, 1000),
+    sortOrder: Number.isFinite(Number(raw.sortOrder)) ? Number(raw.sortOrder) : 9999,
     active: raw.active !== false,
   };
 
@@ -145,6 +156,7 @@ export async function saveProduct(raw) {
     const list = getLocalProducts().filter((p) => p.id !== id);
     list.unshift(payload);
     localStore.set("products", list);
+    localStore.set("catalog_version", DEFAULT_CATALOG_VERSION);
     notifyLocal();
     return payload;
   }
@@ -170,6 +182,7 @@ export async function deleteProduct(productId) {
 export async function seedDefaultProducts() {
   if (!isFirebaseConfigured || !db) {
     localStore.set("products", DEFAULT_PRODUCTS);
+    localStore.set("catalog_version", DEFAULT_CATALOG_VERSION);
     notifyLocal();
     return DEFAULT_PRODUCTS.length;
   }
