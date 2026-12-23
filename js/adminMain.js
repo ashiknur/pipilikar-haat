@@ -215,6 +215,14 @@ function wireAdminUI() {
   prodBackdrop?.addEventListener("click", (e) => {
     if (e.target === prodBackdrop) prodBackdrop.classList.add("hidden");
   });
+
+  const actionBackdrop = document.getElementById("adminActionModalBackdrop");
+  document
+    .getElementById("closeAdminActionModalBtn")
+    ?.addEventListener("click", () => actionBackdrop?.classList.add("hidden"));
+  actionBackdrop?.addEventListener("click", (e) => {
+    if (e.target === actionBackdrop) actionBackdrop.classList.add("hidden");
+  });
 }
 
 function bootAdmin() {

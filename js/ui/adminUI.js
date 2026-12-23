@@ -13,7 +13,7 @@ import {
 import { saveProduct, deleteProduct } from "../services/productService.js";
 import { addCategory, deleteCategory } from "../services/categoryService.js";
 import { uploadProductImageFile } from "../services/imageService.js";
-import { updateOrderStatus } from "../services/orderService.js";
+import { renderOrdersTab } from "./adminOrderUI.js";
 import { saveDiscountRule, deleteDiscountRule } from "../services/discountService.js";
 import { savePublicSettings, savePromoSettings } from "../services/settingsService.js";
 import { openImageLightbox } from "./lightboxUI.js";
@@ -646,90 +646,6 @@ function renderCartsTab(container, state) {
           : renderCartsTableHtml(state.activeCarts)
       }
     </div>`;
-}
-
-// ==================== ORDERS TAB ====================
-
-function renderOrdersTab(container, state) {
-  container.innerHTML = `
-    <div class="panel-card">
-      <div class="panel-card-header">
-        <h3>All Orders (${state.orders.length})</h3>
-      </div>
-      ${
-        state.orders.length === 0
-          ? `<p style="color:var(--text-muted);">No orders placed yet.</p>`
-          : `<div class="data-table-wrap">
-               <table class="data-table">
-                 <thead>
-                   <tr>
-                     <th>Order ID</th>
-                     <th>Customer &amp; Delivery</th>
-                     <th>Items &amp; Add-ons</th>
-                     <th>Total</th>
-                     <th>Status</th>
-                   </tr>
-                 </thead>
-                 <tbody>
-                   ${state.orders
-                     .map(
-                       (o) => `
-                       <tr>
-                         <td>
-                           <strong>${escapeHtml(o.orderId || o.id)}</strong>
-                           <div style="font-size:0.78rem; color:var(--text-muted);">${escapeHtml(formatDateTime(o.createdAt || o.createdAtMs))}</div>
-                           <div style="font-size:0.78rem; text-transform:uppercase;">${escapeHtml(o.paymentMethod || "cod")}</div>
-                         </td>
-                         <td>
-                           <strong>${escapeHtml(o.shipping?.name || "")}</strong>
-                           <div style="font-size:0.82rem;">${escapeHtml(o.shipping?.phone || "")}</div>
-                           <div style="font-size:0.78rem; font-weight:600; color:var(--brand-green-800);">${escapeHtml(o.shipping?.zoneLabel || getZoneLabel(o.shipping?.zone))} (${o.deliveryFee === 0 ? "Free" : formatBDT(o.deliveryFee)})</div>
-                           <div style="font-size:0.8rem; color:var(--text-muted); max-width:230px;">${escapeHtml(o.shipping?.address || "")}</div>
-                         </td>
-                         <td>
-                           ${(o.items || [])
-                             .map(
-                               (i) => `
-                               <div>
-                                 ${escapeHtml(i.nameBn)} (${escapeHtml(i.weightLabel)}) &times; ${i.qty}
-                                 ${
-                                   i.selectedGift
-                                     ? `<div style="font-size:0.78rem; color:var(--brand-gold-600); padding-left:0.6rem;">🎁 Gift: ${escapeHtml(i.selectedGift.name)} (+${formatBDT(i.selectedGift.extraPrice)})</div>`
-                                     : ""
-                                 }
-                               </div>`
-                             )
-                             .join("")}
-                           ${o.discount ? `<div style="color:var(--success-600); font-size:0.82rem; font-weight:600; margin-top:0.2rem;">Discount: -${formatBDT(o.discount.amount)} (${escapeHtml(o.discount.label)})</div>` : ""}
-                           ${o.giftItem ? `<div style="color:var(--brand-gold-600); font-size:0.82rem; font-weight:700; margin-top:0.2rem;">First-Order Gift: ${escapeHtml(o.giftItem.nameBn)} (${escapeHtml(o.giftItem.weightLabel)})</div>` : ""}
-                         </td>
-                         <td><strong>${formatBDT(o.total)}</strong></td>
-                         <td>
-                           <select class="select" data-order-status="${escapeHtml(o.id)}" style="min-width:130px;">
-                             ${["pending", "confirmed", "shipped", "delivered", "cancelled"]
-                               .map((s) => `<option value="${s}" ${o.status === s ? "selected" : ""}>${s}</option>`)
-                               .join("")}
-                           </select>
-                         </td>
-                       </tr>`
-                     )
-                     .join("")}
-                 </tbody>
-               </table>
-             </div>`
-      }
-    </div>`;
-
-  container.querySelectorAll("[data-order-status]").forEach((sel) =>
-    sel.addEventListener("change", async (e) => {
-      try {
-        await updateOrderStatus(sel.dataset.orderStatus, e.target.value);
-        showToast("Order status updated.", "success");
-      } catch (err) {
-        showToast(err.message || "Update failed.", "error");
-      }
-    })
-  );
 }
 
 // ==================== VISITORS & DAILY ACTIVITY TAB ====================

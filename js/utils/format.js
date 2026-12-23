@@ -1,5 +1,5 @@
 import { BRAND, DELIVERY_ZONES } from "../config/brand.js";
-import { normalizeBangladeshPhoneForWa } from "./sanitize.js";
+import { normalizeBangladeshPhoneForWa, sanitizePhone } from "./sanitize.js";
 
 export function formatBDT(amount) {
   const safe = Math.max(0, Math.round(Number(amount) || 0));
@@ -75,4 +75,53 @@ export function buildWhatsAppUrl(phone, message = "") {
   const cleanPhone = normalizeBangladeshPhoneForWa(phone || BRAND.whatsappNumber);
   const encoded = encodeURIComponent(message);
   return `https://wa.me/${cleanPhone}${encoded ? `?text=${encoded}` : ""}`;
+}
+
+export function normalizePhoneForSms(phone) {
+  const clean = sanitizePhone(phone || "");
+  if (!clean) return "";
+  const digits = clean.replace(/[^0-9]/g, "");
+  if (digits.startsWith("880")) return `+${digits}`;
+  if (digits.startsWith("0")) return digits;
+  return clean;
+}
+
+export function buildSmsUrl(phone, message = "") {
+  const clean = normalizePhoneForSms(phone);
+  if (!clean) return "";
+  const encoded = encodeURIComponent(message);
+  return `sms:${clean}${encoded ? `?body=${encoded}` : ""}`;
+}
+
+export function buildBulkSmsUrl(phones = [], message = "") {
+  const unique = Array.from(
+    new Set(phones.map(normalizePhoneForSms).filter(Boolean))
+  );
+  if (unique.length === 0) return "";
+  const encoded = encodeURIComponent(message);
+  return `sms:${unique.join(",")}${encoded ? `?body=${encoded}` : ""}`;
+}
+
+export function renderOrderMessageTemplate(template, order) {
+  const orderId = order?.orderId || order?.id || "";
+  const name = order?.shipping?.name || "Customer";
+  const status = String(order?.status || "pending").toUpperCase();
+  const total = formatBDT(order?.total || 0);
+  const delivery = order?.shipping?.zoneLabel || getZoneLabel(order?.shipping?.zone);
+  const address = order?.shipping?.address || "";
+  const itemsSummary = (order?.items || [])
+    .map((i) => {
+      const g = i.selectedGift ? ` + ${i.selectedGift.name}` : "";
+      return `${i.nameBn || i.nameEn} (${i.weightLabel || ""})${g} x${i.qty}`;
+    })
+    .join(", ");
+
+  return String(template || "")
+    .replace(/\{name\}/gi, name)
+    .replace(/\{orderId\}/gi, orderId)
+    .replace(/\{status\}/gi, status)
+    .replace(/\{total\}/gi, total)
+    .replace(/\{items\}/gi, itemsSummary)
+    .replace(/\{delivery\}/gi, delivery)
+    .replace(/\{address\}/gi, address);
 }

@@ -43,7 +43,7 @@ export async function placeOrder({
 
   const baseOrder = {
     id: orderId,
-    orderId, // Explicitly persisted in Firestore document alongside document ID
+    orderId,
     uid: user?.uid || "guest",
     userEmail: user?.email || "",
     items: items.map((i) => ({
@@ -87,7 +87,6 @@ export async function placeOrder({
     createdAtMs: Date.now(),
   };
 
-  // Local preview mode
   if (!isFirebaseConfigured || !db) {
     let appliedGift = null;
     if (user?.uid) {
@@ -113,7 +112,6 @@ export async function placeOrder({
     return finalOrder;
   }
 
-  // Production Firestore atomic transaction
   const orderRef = doc(db, "orders", orderId);
   const finalOrder = await runTransaction(db, async (tx) => {
     let appliedGift = null;
@@ -167,10 +165,6 @@ export async function placeOrder({
   return finalOrder;
 }
 
-/**
- * Fetches user orders WITHOUT requiring a composite Firestore index
- * (sorts descending by createdAtMs client-side so it never fails with FAILED_PRECONDITION).
- */
 export async function getUserOrders(uid) {
   if (!uid) return [];
   if (!isFirebaseConfigured || !db) {
@@ -186,10 +180,6 @@ export async function getUserOrders(uid) {
     .sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
 }
 
-/**
- * Live listener for user's own orders on orders.html — updates status in real time
- * with zero composite index requirement.
- */
 export function subscribeUserOrders(uid, callback, onError) {
   if (!uid) {
     callback([]);
@@ -260,5 +250,105 @@ export async function updateOrderStatus(orderId, status) {
   await updateDoc(doc(db, "orders", orderId), {
     status,
     updatedAt: serverTimestamp(),
+    updatedAtMs: Date.now(),
   });
+}
+
+/**
+ * Allows Admin to modify a placed order's products, quantities, individual item prices,
+ * gift add-ons, delivery fee, discount, manual total override, status, and note.
+ * Reflects immediately on the user's orders.html page.
+ */
+export async function updateOrderByAdmin(orderId, raw) {
+  if (!orderId) throw new Error("Missing Order ID.");
+  if (!Array.isArray(raw.items) || raw.items.length === 0) {
+    throw new Error("Order must contain at least one product.");
+  }
+
+  const allowedStatuses = ["pending", "confirmed", "shipped", "delivered", "cancelled"];
+  const status = allowedStatuses.includes(raw.status) ? raw.status : "pending";
+  const validZones = ["campus_pickup", "inside", "outside"];
+  const zone = validZones.includes(raw.shipping?.zone) ? raw.shipping.zone : "outside";
+
+  const cleanItems = raw.items.map((item) => {
+    const qty = Math.max(1, Math.min(999, Math.round(Number(item.qty) || 1)));
+    const unitPrice = Math.max(0, Math.round(Number(item.unitPrice ?? item.price) || 0));
+    const selectedGift =
+      item.selectedGift && String(item.selectedGift.name || "").trim()
+        ? {
+            id: String(item.selectedGift.id || "custom-gift"),
+            name: String(item.selectedGift.name).trim().slice(0, 100),
+            extraPrice: Math.max(0, Math.round(Number(item.selectedGift.extraPrice) || 0)),
+          }
+        : null;
+    const price = unitPrice + (selectedGift ? selectedGift.extraPrice : 0);
+
+    return {
+      productId: String(item.productId || "custom").trim(),
+      nameBn: String(item.nameBn || item.nameEn || "Product").trim().slice(0, 120),
+      nameEn: String(item.nameEn || item.nameBn || "Product").trim().slice(0, 120),
+      weightLabel: String(item.weightLabel || "").trim().slice(0, 40),
+      unitPrice,
+      selectedGift,
+      price,
+      qty,
+    };
+  });
+
+  const subtotal = cleanItems.reduce((sum, i) => sum + i.price * i.qty, 0);
+  const deliveryFee = Math.max(0, Math.round(Number(raw.deliveryFee) || 0));
+  const discountAmount = Math.max(0, Math.min(subtotal, Math.round(Number(raw.discountAmount) || 0)));
+  const discountLabel = String(raw.discountLabel || "Special Discount").trim().slice(0, 60);
+  const discount =
+    discountAmount > 0
+      ? {
+          ruleId: raw.existingDiscountRuleId || "admin_adjusted",
+          label: discountLabel || "Special Discount",
+          amount: discountAmount,
+        }
+      : null;
+
+  const computedTotal = Math.max(0, subtotal - discountAmount + deliveryFee);
+  const hasOverride =
+    raw.overrideTotal !== "" &&
+    raw.overrideTotal !== null &&
+    raw.overrideTotal !== undefined &&
+    Number.isFinite(Number(raw.overrideTotal));
+  const total = hasOverride ? Math.max(0, Math.round(Number(raw.overrideTotal))) : computedTotal;
+
+  const shipping = {
+    name: String(raw.shipping?.name || "").trim().slice(0, 80),
+    phone: String(raw.shipping?.phone || "").trim().slice(0, 20),
+    address: String(raw.shipping?.address || "").trim().slice(0, 300),
+    zone,
+    zoneLabel: getZoneLabel(zone),
+    note: String(raw.shipping?.note || "").trim().slice(0, 250),
+  };
+
+  const updatePayload = {
+    items: cleanItems,
+    shipping,
+    subtotal,
+    discount,
+    deliveryFee,
+    total,
+    status,
+    adminNote: String(raw.adminNote || "").trim().slice(0, 300),
+    editedByAdmin: true,
+    updatedAtMs: Date.now(),
+  };
+
+  if (!isFirebaseConfigured || !db) {
+    const orders = localStore.get("orders", []).map((o) =>
+      o.id === orderId ? { ...o, ...updatePayload } : o
+    );
+    localStore.set("orders", orders);
+    return { id: orderId, ...updatePayload };
+  }
+
+  await updateDoc(doc(db, "orders", orderId), {
+    ...updatePayload,
+    updatedAt: serverTimestamp(),
+  });
+  return { id: orderId, ...updatePayload };
 }

@@ -57,7 +57,10 @@ function renderOrdersList(orders, user) {
       <article class="order-card">
         <div class="order-card-head">
           <div>
-            <div class="order-id-badge">Order ID: ${escapeHtml(orderId)}</div>
+            <div class="order-id-badge">
+              Order ID: ${escapeHtml(orderId)}
+              ${o.editedByAdmin ? `<span class="tag tag-offer" style="margin-left:0.4rem; vertical-align:middle;">Updated by Store</span>` : ""}
+            </div>
             <div style="font-size:0.82rem; color:var(--text-muted);">
               Placed on ${escapeHtml(formatDateTime(o.createdAt || o.createdAtMs))} &bull; Payment: ${escapeHtml(String(o.paymentMethod || "cod").toUpperCase())}
             </div>
@@ -100,6 +103,7 @@ function renderOrdersList(orders, user) {
           <div><strong>Recipient:</strong> ${escapeHtml(o.shipping?.name || "")} (${escapeHtml(o.shipping?.phone || "")})</div>
           <div><strong>Address / Pickup:</strong> ${escapeHtml(o.shipping?.address || "")}</div>
           ${o.discount ? `<div style="color:var(--success-600); font-weight:600;"><strong>${escapeHtml(o.discount.label)}:</strong> -${formatBDT(o.discount.amount)}</div>` : ""}
+          ${o.adminNote ? `<div style="margin-top:0.35rem; padding:0.5rem 0.7rem; background:var(--brand-green-50); border:1px solid #c3decb; border-radius:6px; color:var(--brand-green-900);"><strong>Store Note:</strong> ${escapeHtml(o.adminNote)}</div>` : ""}
         </div>
 
         <div class="order-card-foot">
