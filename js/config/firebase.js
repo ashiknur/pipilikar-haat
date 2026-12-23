@@ -1,70 +1,163 @@
-import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js";
-import { getAuth } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js";
-import { getFirestore } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js";
-import { getStorage } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-storage.js";
+import { subscribeAuth, getUserProfile } from "./services/authService.js";
+import { subscribeProducts } from "./services/productService.js";
+import { subscribeCart, bindCartToUser, addToCart } from "./services/cartService.js";
+import { subscribeDiscountRules } from "./services/discountService.js";
+import { subscribePublicSettings, subscribePromoSettings } from "./services/settingsService.js";
+import {
+  createFilterState,
+  applyProductFilters,
+  renderFilterControls,
+  bindFilterInputs,
+} from "./ui/filterUI.js";
+import {
+  renderOfferBanner,
+  initWhatsAppLinks,
+  renderProductGrid,
+  openProductDetailModal,
+} from "./ui/storefrontUI.js";
+import { renderCartDrawer, openCheckoutModal } from "./ui/cartUI.js";
+import { openAuthModal } from "./ui/authUI.js";
+import { showToast } from "./ui/toast.js";
 
-/**
- * Replace these placeholder values with your Firebase Web App config
- * from Firebase Console -> Project Settings -> Your Apps -> Web App.
- */
-export const FIREBASE_CONFIG = {
-  apiKey: "YOUR_FIREBASE_API_KEY",
-  authDomain: "YOUR_PROJECT_ID.firebaseapp.com",
-  projectId: "YOUR_PROJECT_ID",
-  storageBucket: "YOUR_PROJECT_ID.firebasestorage.app",
-  messagingSenderId: "YOUR_MESSAGING_SENDER_ID",
-  appId: "YOUR_APP_ID",
+const appState = {
+  user: null,
+  profile: null,
+  isAdmin: false,
+  products: [],
+  cart: [],
+  discountRules: [],
+  publicSettings: null,
+  promoSettings: null,
+  filters: createFilterState(),
 };
 
-export const isFirebaseConfigured =
-  Boolean(FIREBASE_CONFIG.apiKey) &&
-  !FIREBASE_CONFIG.apiKey.startsWith("YOUR_") &&
-  Boolean(FIREBASE_CONFIG.projectId) &&
-  !FIREBASE_CONFIG.projectId.startsWith("YOUR_");
+let unsubDiscounts = () => {};
+let unsubPromo = () => {};
 
-let app = null;
-let auth = null;
-let db = null;
-let storage = null;
-
-if (isFirebaseConfigured) {
-  app = initializeApp(FIREBASE_CONFIG);
-  auth = getAuth(app);
-  db = getFirestore(app);
-  try {
-    storage = getStorage(app);
-  } catch {
-    storage = null;
-  }
-} else {
-  console.info(
-    "[Pipilikar Haat] Running in local preview mode. Paste your Firebase config in js/config/firebase.js to activate cloud sync and authentication."
-  );
+function refreshCatalog() {
+  renderFilterControls(appState.products, appState.filters, refreshCatalog);
+  const filtered = applyProductFilters(appState.products, appState.filters);
+  renderProductGrid(filtered, {
+    onAddToCart: handleAddToCart,
+    onOpenDetail: (product) =>
+      openProductDetailModal(product, { onAddToCart: handleAddToCart }),
+  });
 }
 
-export { app, auth, db, storage };
+function refreshCart() {
+  renderCartDrawer(appState, {
+    onOpenCheckout: () => {
+      document.getElementById("cartDrawerBackdrop")?.classList.add("hidden");
+      openCheckoutModal(appState, {
+        onOrderCompleted: async () => {
+          if (appState.user) {
+            appState.profile = await getUserProfile(appState.user.uid);
+          }
+          refreshCart();
+        },
+      });
+    },
+  });
+}
 
-export const localStore = {
-  get(key, fallback) {
-    try {
-      const raw = localStorage.getItem(`ph_${key}`);
-      return raw ? JSON.parse(raw) : fallback;
-    } catch {
-      return fallback;
+async function handleAddToCart(product, qty = 1) {
+  await addToCart(product, qty);
+  showToast(`Added ${product.nameBn} (${product.weightLabel}) to cart.`, "success");
+}
+
+function wireStaticListeners() {
+  document.getElementById("currentYear").textContent = String(new Date().getFullYear());
+  initWhatsAppLinks();
+  bindFilterInputs(appState.filters, refreshCatalog);
+
+  const authBtn = document.getElementById("authNavBtn");
+  const footerAccountLink = document.getElementById("footerAccountLink");
+  const cartBtn = document.getElementById("cartNavBtn");
+
+  authBtn?.addEventListener("click", () => openAuthModal(appState));
+  footerAccountLink?.addEventListener("click", (e) => {
+    e.preventDefault();
+    openAuthModal(appState);
+  });
+
+  cartBtn?.addEventListener("click", () => {
+    refreshCart();
+    document.getElementById("cartDrawerBackdrop")?.classList.remove("hidden");
+  });
+
+  // Modal & Drawer close handlers
+  const closePairs = [
+    ["closeProductModalBtn", "productModalBackdrop"],
+    ["closeAuthModalBtn", "authModalBackdrop"],
+    ["closeCartDrawerBtn", "cartDrawerBackdrop"],
+    ["closeCheckoutModalBtn", "checkoutModalBackdrop"],
+  ];
+
+  closePairs.forEach(([btnId, backdropId]) => {
+    const backdrop = document.getElementById(backdropId);
+    document.getElementById(btnId)?.addEventListener("click", () => backdrop?.classList.add("hidden"));
+    backdrop?.addEventListener("click", (e) => {
+      if (e.target === backdrop) backdrop.classList.add("hidden");
+    });
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      closePairs.forEach(([, id]) => document.getElementById(id)?.classList.add("hidden"));
     }
-  },
-  set(key, value) {
-    try {
-      localStorage.setItem(`ph_${key}`, JSON.stringify(value));
-    } catch {
-      // Ignore quota errors
+  });
+}
+
+function boot() {
+  wireStaticListeners();
+
+  subscribeProducts((products) => {
+    appState.products = products;
+    refreshCatalog();
+    refreshCart();
+  });
+
+  subscribePublicSettings((settings) => {
+    appState.publicSettings = settings;
+    renderOfferBanner(settings);
+  });
+
+  subscribeCart((items) => {
+    appState.cart = items;
+    refreshCart();
+  });
+
+  subscribeAuth(async ({ user, profile, isAdmin }) => {
+    appState.user = user;
+    appState.profile = profile;
+    appState.isAdmin = isAdmin;
+
+    const authLabel = document.getElementById("authNavLabel");
+    if (authLabel) {
+      authLabel.textContent = user
+        ? (profile?.displayName || user.displayName || "Account").split(" ")[0]
+        : "Sign In";
     }
-  },
-  remove(key) {
-    try {
-      localStorage.removeItem(`ph_${key}`);
-    } catch {
-      // Ignore
-    }
-  },
-};
+
+    document.getElementById("adminPortalBtn")?.classList.toggle("hidden", !isAdmin);
+
+    // Re-subscribe private discount & gift promo docs ONLY for signed-in users
+    unsubDiscounts();
+    unsubPromo();
+
+    unsubDiscounts = subscribeDiscountRules((rules) => {
+      appState.discountRules = rules;
+      refreshCart();
+    }, Boolean(user));
+
+    unsubPromo = subscribePromoSettings((promo) => {
+      appState.promoSettings = promo;
+      refreshCart();
+    }, Boolean(user));
+
+    await bindCartToUser(user, profile);
+    refreshCart();
+  });
+}
+
+boot();
