@@ -33,6 +33,14 @@
         <a id="adminPortalBtn" href="./admin.html" class="nav-btn nav-btn-admin hidden">
           <span>Admin</span>
         </a>
+        <a id="ordersNavLink" href="./orders.html" class="nav-btn hidden">
+          <span aria-hidden="true">📦</span>
+          <span class="nav-label">My Orders</span>
+        </a>
+        <a id="profileNavLink" href="./profile.html" class="nav-btn hidden">
+          <span aria-hidden="true">👤</span>
+          <span id="profileNavLabel" class="nav-label">Profile</span>
+        </a>
         <button id="authNavBtn" class="nav-btn" type="button">
           <span aria-hidden="true">👤</span>
           <span id="authNavLabel" class="nav-label">Sign In</span>
@@ -145,21 +153,22 @@
         <div class="footer-col">
           <h4>Contact Before Ordering</h4>
           <a id="footerWhatsappLink" href="#" target="_blank" rel="noopener noreferrer">WhatsApp: 01908391269</a>
-          <p>Delivery: Nationwide (Bangladesh)</p>
+          <p>Delivery: Nationwide &bull; MBSTU Campus Pickup (Free)</p>
           <p>Khulna, Bangladesh</p>
         </div>
 
         <div class="footer-col">
           <h4>Quick Links</h4>
           <a href="#catalog">Shop All Products</a>
-          <a href="#" id="footerAccountLink">My Account & Orders</a>
+          <a href="./orders.html">My Orders</a>
+          <a href="./profile.html">My Profile</a>
           <a href="./admin.html">Store Management</a>
         </div>
       </div>
 
       <div class="footer-bottom">
         <span>&copy; <span id="currentYear"></span> Pipilikar Haat. All rights reserved.</span>
-        <span>Cash on Delivery &bull; WhatsApp Order Support</span>
+        <span>Cash on Delivery &bull; MBSTU Campus Pickup &bull; WhatsApp Support</span>
       </div>
     </div>
   </footer>
@@ -181,7 +190,7 @@
     </div>
   </div>
 
-  <!-- Auth / Account Modal -->
+  <!-- Auth Modal -->
   <div id="authModalBackdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true">
     <div class="modal">
       <div class="modal-header">

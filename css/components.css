@@ -34,6 +34,56 @@
   transform: scale(1.04);
 }
 
+.card-img-nav {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: rgba(11, 41, 22, 0.72);
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.9rem;
+  z-index: 3;
+  transition: background var(--transition);
+}
+
+.card-img-nav:hover {
+  background: var(--brand-green-900);
+}
+
+.card-img-prev { left: 0.45rem; }
+.card-img-next { right: 0.45rem; }
+
+.card-img-dots {
+  position: absolute;
+  bottom: 0.45rem;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 0.3rem;
+  z-index: 3;
+  background: rgba(11, 41, 22, 0.45);
+  padding: 0.2rem 0.45rem;
+  border-radius: var(--radius-full);
+}
+
+.card-img-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.55);
+  padding: 0;
+}
+
+.card-img-dot.active {
+  background: var(--brand-gold-400);
+  transform: scale(1.15);
+}
+
 .product-placeholder {
   width: 100%;
   height: 100%;
@@ -59,7 +109,9 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 0.35rem;
   pointer-events: none;
+  z-index: 2;
 }
 
 .tag {
@@ -87,6 +139,11 @@
   color: #fff;
 }
 
+.tag-offer {
+  background: var(--brand-gold-500);
+  color: #fff;
+}
+
 .product-body {
   padding: 1rem;
   display: flex;
@@ -106,16 +163,31 @@
 .product-subtitle {
   font-size: 0.82rem;
   color: var(--text-muted);
-  margin-bottom: 0.6rem;
+  margin-bottom: 0.45rem;
+}
+
+.product-gift-hint {
+  font-size: 0.76rem;
+  color: var(--brand-gold-600);
+  font-weight: 600;
+  margin-bottom: 0.45rem;
 }
 
 .product-price-row {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
+  gap: 0.5rem;
   margin-top: auto;
   padding-top: 0.5rem;
   margin-bottom: 0.85rem;
+}
+
+.price-stack {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.45rem;
 }
 
 .product-price {
@@ -124,24 +196,218 @@
   color: var(--brand-green-900);
 }
 
+.product-price-actual {
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  text-decoration: line-through;
+}
+
 .product-stock {
   font-size: 0.76rem;
   font-weight: 600;
   color: var(--success-600);
 }
 
-.product-stock.low {
-  color: var(--warning-600);
-}
-
-.product-stock.out {
-  color: var(--danger-600);
-}
+.product-stock.low { color: var(--warning-600); }
+.product-stock.out { color: var(--danger-600); }
 
 .product-actions {
   display: grid;
   grid-template-columns: 1fr auto;
   gap: 0.5rem;
+}
+
+/* Product Detail Gallery & Interactive Zoom */
+.gallery-stage {
+  position: relative;
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  border: 1px solid var(--border-light);
+  aspect-ratio: 4 / 3;
+  background: var(--brand-green-50);
+  cursor: zoom-in;
+}
+
+.gallery-stage img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform 0.2s ease-out;
+  transform-origin: center center;
+}
+
+.gallery-stage.zoomed {
+  cursor: zoom-out;
+}
+
+.gallery-stage-controls {
+  position: absolute;
+  bottom: 0.6rem;
+  right: 0.6rem;
+  display: flex;
+  gap: 0.35rem;
+  z-index: 4;
+}
+
+.gallery-ctrl-btn {
+  background: rgba(11, 41, 22, 0.8);
+  color: #fff;
+  padding: 0.3rem 0.6rem;
+  border-radius: var(--radius-sm);
+  font-size: 0.76rem;
+  font-weight: 600;
+}
+
+.gallery-ctrl-btn:hover {
+  background: var(--brand-green-900);
+}
+
+.gallery-thumbs {
+  display: flex;
+  gap: 0.5rem;
+  margin-top: 0.65rem;
+  overflow-x: auto;
+  padding-bottom: 0.25rem;
+}
+
+.gallery-thumb {
+  width: 62px;
+  height: 50px;
+  border-radius: 6px;
+  overflow: hidden;
+  border: 2px solid var(--border-light);
+  flex-shrink: 0;
+  padding: 0;
+  background: var(--surface-muted);
+}
+
+.gallery-thumb.active {
+  border-color: var(--brand-green-900);
+  box-shadow: 0 0 0 2px rgba(18, 63, 34, 0.2);
+}
+
+.gallery-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* Gift Add-on Selector in Product Detail Modal */
+.gift-addon-box {
+  background: var(--brand-cream);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: 0.85rem;
+  margin: 0.85rem 0;
+}
+
+.gift-addon-box h5 {
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: var(--brand-green-900);
+  margin-bottom: 0.5rem;
+}
+
+.gift-addon-list {
+  display: grid;
+  gap: 0.45rem;
+}
+
+.gift-addon-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.5rem 0.65rem;
+  border: 1.5px solid var(--border-light);
+  border-radius: 6px;
+  background: var(--surface-white);
+  cursor: pointer;
+  font-size: 0.86rem;
+}
+
+.gift-addon-option:has(input:checked) {
+  border-color: var(--brand-green-900);
+  background: var(--brand-green-50);
+}
+
+.gift-addon-left {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.gift-addon-price {
+  font-weight: 700;
+  color: var(--brand-gold-600);
+  white-space: nowrap;
+}
+
+/* Fullscreen Image Lightbox with Zoom & Swap */
+.lightbox-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(7, 22, 12, 0.92);
+  z-index: 250;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+}
+
+.lightbox-topbar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  padding: 0.85rem 1.25rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: #fff;
+  background: rgba(7, 22, 12, 0.65);
+  z-index: 260;
+}
+
+.lightbox-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.lightbox-btn {
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+  padding: 0.4rem 0.75rem;
+  border-radius: var(--radius-sm);
+  font-weight: 700;
+  font-size: 0.86rem;
+}
+
+.lightbox-btn:hover {
+  background: rgba(255, 255, 255, 0.28);
+}
+
+.lightbox-viewport {
+  width: 100%;
+  max-width: 960px;
+  height: 75vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: auto;
+  position: relative;
+}
+
+.lightbox-viewport img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: 8px;
+  transition: transform 0.2s ease;
+  transform-origin: center center;
 }
 
 /* Modal & Backdrop */
@@ -170,7 +436,7 @@
 }
 
 .modal-lg {
-  max-width: 680px;
+  max-width: 760px;
 }
 
 .modal-header {
@@ -270,6 +536,13 @@
   color: var(--text-muted);
 }
 
+.cart-item-gift {
+  font-size: 0.78rem;
+  color: var(--brand-gold-600);
+  font-weight: 600;
+  margin-top: 0.15rem;
+}
+
 .qty-control {
   display: inline-flex;
   align-items: center;
@@ -327,6 +600,21 @@
   margin-bottom: 0.75rem;
   font-size: 0.86rem;
 }
+
+/* Status Pills */
+.status-pill {
+  display: inline-block;
+  padding: 0.2rem 0.65rem;
+  border-radius: var(--radius-full);
+  font-size: 0.76rem;
+  font-weight: 700;
+  text-transform: capitalize;
+}
+
+.status-pending { background: var(--warning-100); color: var(--warning-600); }
+.status-confirmed, .status-delivered { background: var(--success-100); color: var(--success-600); }
+.status-cancelled { background: var(--danger-100); color: var(--danger-600); }
+.status-shipped { background: #e8f1fd; color: #1d5bbf; }
 
 /* Auth Tabs */
 .auth-tabs {
@@ -428,7 +716,7 @@
   position: fixed;
   bottom: 1.25rem;
   left: 1.25rem;
-  z-index: 200;
+  z-index: 300;
   display: flex;
   flex-direction: column;
   gap: 0.55rem;
@@ -446,13 +734,8 @@
   animation: slideIn 0.22s ease;
 }
 
-.toast.error {
-  border-left-color: var(--danger-600);
-}
-
-.toast.success {
-  border-left-color: var(--whatsapp);
-}
+.toast.error { border-left-color: var(--danger-600); }
+.toast.success { border-left-color: var(--whatsapp); }
 
 @keyframes slideIn {
   from { opacity: 0; transform: translateY(10px); }

@@ -1,8 +1,14 @@
 import { subscribeAuth, getUserProfile } from "./services/authService.js";
 import { subscribeProducts } from "./services/productService.js";
+import { subscribeCategories } from "./services/categoryService.js";
 import { subscribeCart, bindCartToUser, addToCart } from "./services/cartService.js";
 import { subscribeDiscountRules } from "./services/discountService.js";
 import { subscribePublicSettings, subscribePromoSettings } from "./services/settingsService.js";
+import {
+  initVisitorTracking,
+  attachVisitorIdentity,
+  logVisitorActivity,
+} from "./services/analyticsService.js";
 import {
   createFilterState,
   applyProductFilters,
@@ -24,6 +30,7 @@ const appState = {
   profile: null,
   isAdmin: false,
   products: [],
+  categories: [],
   cart: [],
   discountRules: [],
   publicSettings: null,
@@ -34,13 +41,18 @@ const appState = {
 let unsubDiscounts = () => {};
 let unsubPromo = () => {};
 
-function refreshCatalog() {
-  renderFilterControls(appState.products, appState.filters, refreshCatalog);
+function refreshCatalog(activityNote) {
+  if (typeof activityNote === "string" && activityNote) {
+    logVisitorActivity(activityNote);
+  }
+  renderFilterControls(appState.products, appState.categories, appState.filters, refreshCatalog);
   const filtered = applyProductFilters(appState.products, appState.filters);
-  renderProductGrid(filtered, {
+  renderProductGrid(filtered, appState.categories, {
     onAddToCart: handleAddToCart,
-    onOpenDetail: (product) =>
-      openProductDetailModal(product, { onAddToCart: handleAddToCart }),
+    onOpenDetail: (product) => {
+      logVisitorActivity(`Viewed Product: ${product.nameBn || product.nameEn}`);
+      openProductDetailModal(product, appState.categories, { onAddToCart: handleAddToCart });
+    },
   });
 }
 
@@ -60,9 +72,11 @@ function refreshCart() {
   });
 }
 
-async function handleAddToCart(product, qty = 1) {
-  await addToCart(product, qty);
-  showToast(`Added ${product.nameBn} (${product.weightLabel}) to cart.`, "success");
+async function handleAddToCart(product, qty = 1, selectedGift = null) {
+  await addToCart(product, qty, selectedGift);
+  const giftLabel = selectedGift ? ` + ${selectedGift.name}` : "";
+  logVisitorActivity(`Added to Cart: ${product.nameBn}${giftLabel} x${qty}`);
+  showToast(`Added ${product.nameBn} (${product.weightLabel})${giftLabel} to cart.`, "success");
 }
 
 function wireStaticListeners() {
@@ -70,22 +84,14 @@ function wireStaticListeners() {
   initWhatsAppLinks();
   bindFilterInputs(appState.filters, refreshCatalog);
 
-  const authBtn = document.getElementById("authNavBtn");
-  const footerAccountLink = document.getElementById("footerAccountLink");
-  const cartBtn = document.getElementById("cartNavBtn");
+  document.getElementById("authNavBtn")?.addEventListener("click", () => openAuthModal());
 
-  authBtn?.addEventListener("click", () => openAuthModal(appState));
-  footerAccountLink?.addEventListener("click", (e) => {
-    e.preventDefault();
-    openAuthModal(appState);
-  });
-
-  cartBtn?.addEventListener("click", () => {
+  document.getElementById("cartNavBtn")?.addEventListener("click", () => {
     refreshCart();
+    logVisitorActivity("Opened Cart Drawer");
     document.getElementById("cartDrawerBackdrop")?.classList.remove("hidden");
   });
 
-  // Modal & Drawer close handlers
   const closePairs = [
     ["closeProductModalBtn", "productModalBackdrop"],
     ["closeAuthModalBtn", "authModalBackdrop"],
@@ -110,6 +116,12 @@ function wireStaticListeners() {
 
 function boot() {
   wireStaticListeners();
+  initVisitorTracking("Storefront");
+
+  subscribeCategories((categories) => {
+    appState.categories = categories;
+    refreshCatalog();
+  });
 
   subscribeProducts((products) => {
     appState.products = products;
@@ -132,28 +144,33 @@ function boot() {
     appState.profile = profile;
     appState.isAdmin = isAdmin;
 
-    const authLabel = document.getElementById("authNavLabel");
-    if (authLabel) {
-      authLabel.textContent = user
-        ? (profile?.displayName || user.displayName || "Account").split(" ")[0]
-        : "Sign In";
-    }
-
+    const isLoggedIn = Boolean(user);
+    document.getElementById("authNavBtn")?.classList.toggle("hidden", isLoggedIn);
+    document.getElementById("ordersNavLink")?.classList.toggle("hidden", !isLoggedIn);
+    document.getElementById("profileNavLink")?.classList.toggle("hidden", !isLoggedIn);
     document.getElementById("adminPortalBtn")?.classList.toggle("hidden", !isAdmin);
 
-    // Re-subscribe private discount & gift promo docs ONLY for signed-in users
+    const profileLabel = document.getElementById("profileNavLabel");
+    if (profileLabel && user) {
+      profileLabel.textContent = (profile?.displayName || user.displayName || "Profile").split(" ")[0];
+    }
+
+    if (user) {
+      attachVisitorIdentity(user, profile);
+    }
+
     unsubDiscounts();
     unsubPromo();
 
     unsubDiscounts = subscribeDiscountRules((rules) => {
       appState.discountRules = rules;
       refreshCart();
-    }, Boolean(user));
+    }, isLoggedIn);
 
     unsubPromo = subscribePromoSettings((promo) => {
       appState.promoSettings = promo;
       refreshCart();
-    }, Boolean(user));
+    }, isLoggedIn);
 
     await bindCartToUser(user, profile);
     refreshCart();

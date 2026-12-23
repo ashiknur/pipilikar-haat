@@ -21,13 +21,19 @@ service cloud.firestore {
     }
 
     // Admin roster: NEVER writable from any browser client.
-    // Create your admin doc manually in Firebase Console -> Firestore -> admins/{YOUR_UID} -> { active: true }
+    // Create manually in Firebase Console -> Firestore -> admins/{YOUR_UID} -> { active: true }
     match /admins/{uid} {
       allow read: if isOwner(uid) || isAdmin();
       allow write: if false;
     }
 
-    // Products: public read, admin-only write
+    // Dynamic categories: public read, admin-only write
+    match /categories/{categoryId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // Products (with offerPrice, actualPrice, images[], giftOptions[]): public read, admin-only write
     match /products/{productId} {
       allow read: if true;
       allow create, update: if isAdmin()
@@ -40,26 +46,25 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
-    // Public storefront settings (optional offer banner, delivery fees, enabled payment toggles)
+    // Public storefront settings (optional offer banner, delivery fees, campus pickup toggle, payments)
     match /settings/public {
       allow read: if true;
       allow write: if isAdmin();
     }
 
-    // Private promotion settings (first-order gift toggle & gift product)
-    // Never readable by unauthenticated guests
+    // Private promotion settings (first-order complimentary gift)
     match /settings/promotions {
       allow read: if isSignedIn();
       allow write: if isAdmin();
     }
 
-    // Discount rules (domain & email rules): never readable by unauthenticated guests, admin-only write
+    // Discount rules (domain & email rules): never readable by unauthenticated guests
     match /discounts/{ruleId} {
       allow read: if isSignedIn();
       allow write: if isAdmin();
     }
 
-    // User profiles: prevents users from tampering with or resetting their own orderCount
+    // User profiles: prevents users from resetting their own orderCount
     match /users/{uid} {
       allow read: if isOwner(uid) || isAdmin();
       allow create: if isOwner(uid)
@@ -76,7 +81,7 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Active Carts: user manages only their own cart; Admin can read all carts in real time
+    // Active Carts: user manages only their own cart; Admin reads all carts in real time
     match /active_carts/{uid} {
       allow read: if isOwner(uid) || isAdmin();
       allow create, update: if isOwner(uid)
@@ -86,17 +91,17 @@ service cloud.firestore {
       allow delete: if isOwner(uid) || isAdmin();
     }
 
-    // Orders: validates gift eligibility & domain discount email verification on creation
+    // Orders: stores orderId, supports MBSTU campus pickup & product gift add-ons, validates hidden perks
     match /orders/{orderId} {
       allow read: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
 
-      allow create: if request.resource.data.items is list
+      allow create: if request.resource.data.orderId == orderId
+        && request.resource.data.items is list
         && request.resource.data.items.size() > 0
         && request.resource.data.items.size() <= 50
         && request.resource.data.total is number
         && request.resource.data.total >= 0
         && request.resource.data.status == 'pending'
-        // Authenticated users must match their own UID; guests use 'guest' with no discount or gift
         && (
           (request.auth == null
             && request.resource.data.uid == 'guest'
@@ -105,14 +110,15 @@ service cloud.firestore {
           ||
           (isSignedIn()
             && request.resource.data.uid == request.auth.uid
-            // Discount requires verified email (blocks spoofing @mbstu.ac.bd)
             && (request.resource.data.discount == null || request.auth.token.email_verified == true)
-            // First-order gift allowed ONLY if admin enabled it AND user's prior orderCount == 0
             && (
               request.resource.data.giftItem == null ||
               (
                 get(/databases/$(database)/documents/settings/promotions).data.firstOrderGift.enabled == true &&
-                get(/databases/$(database)/documents/users/$(request.auth.uid)).data.orderCount == 0
+                (
+                  !exists(/databases/$(database)/documents/users/$(request.auth.uid)) ||
+                  get(/databases/$(database)/documents/users/$(request.auth.uid)).data.orderCount == 0
+                )
               )
             )
           )
@@ -120,6 +126,30 @@ service cloud.firestore {
 
       allow update: if isAdmin();
       allow delete: if false;
+    }
+
+    // Visitor Analytics: admin-only read; public write-only increments & session logging
+    match /analytics/summary {
+      allow read: if isAdmin();
+      allow create, update: if request.resource.data.totalVisits is number
+        && request.resource.data.uniqueVisitors is number;
+      allow delete: if false;
+    }
+
+    match /analytics_days/{dayId} {
+      allow read: if isAdmin();
+      allow create, update: if dayId.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && request.resource.data.date == dayId;
+      allow delete: if false;
+
+      match /visitors/{sessionId} {
+        allow read: if isAdmin();
+        allow create, update: if dayId.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+          && request.resource.data.sessionId == sessionId
+          && request.resource.data.activities is list
+          && request.resource.data.activities.size() <= 55;
+        allow delete: if false;
+      }
     }
   }
 }

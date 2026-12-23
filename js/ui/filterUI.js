@@ -1,5 +1,5 @@
 import { escapeHtml } from "../utils/sanitize.js";
-import { formatBDT, formatWeight } from "../utils/format.js";
+import { formatBDT, formatWeight, getProductPricing } from "../utils/format.js";
 
 export function createFilterState() {
   return {
@@ -23,6 +23,7 @@ export function applyProductFilters(products, state) {
 
   let filtered = products.filter((p) => {
     if (p.active === false) return false;
+    const { sellingPrice } = getProductPricing(p);
 
     if (state.category !== "all" && p.category !== state.category) {
       return false;
@@ -39,10 +40,10 @@ export function applyProductFilters(products, state) {
       return false;
     }
 
-    if (minPrice !== null && Number.isFinite(minPrice) && Number(p.price) < minPrice) {
+    if (minPrice !== null && Number.isFinite(minPrice) && sellingPrice < minPrice) {
       return false;
     }
-    if (maxPrice !== null && Number.isFinite(maxPrice) && Number(p.price) > maxPrice) {
+    if (maxPrice !== null && Number.isFinite(maxPrice) && sellingPrice > maxPrice) {
       return false;
     }
 
@@ -56,10 +57,10 @@ export function applyProductFilters(products, state) {
 
   switch (state.sort) {
     case "price_asc":
-      filtered.sort((a, b) => Number(a.price) - Number(b.price));
+      filtered.sort((a, b) => getProductPricing(a).sellingPrice - getProductPricing(b).sellingPrice);
       break;
     case "price_desc":
-      filtered.sort((a, b) => Number(b.price) - Number(a.price));
+      filtered.sort((a, b) => getProductPricing(b).sellingPrice - getProductPricing(a).sellingPrice);
       break;
     case "weight_asc":
       filtered.sort((a, b) => Number(a.weightGrams) - Number(b.weightGrams));
@@ -77,13 +78,15 @@ export function applyProductFilters(products, state) {
   return filtered;
 }
 
-export function renderFilterControls(products, state, onChange) {
+export function renderFilterControls(products, categories, state, onChange) {
   const activeProducts = products.filter((p) => p.active !== false);
 
-  // Categories
+  // Categories (combine configured categories + any product categories)
   const catWrap = document.getElementById("categoryFilterChips");
   if (catWrap) {
-    const cats = ["all", ...Array.from(new Set(activeProducts.map((p) => p.category).filter(Boolean)))];
+    const fromConfig = (categories || []).map((c) => c.name).filter(Boolean);
+    const fromProducts = activeProducts.map((p) => p.category).filter(Boolean);
+    const cats = ["all", ...Array.from(new Set([...fromConfig, ...fromProducts]))];
     catWrap.innerHTML = cats
       .map(
         (cat) => `
@@ -96,7 +99,7 @@ export function renderFilterControls(products, state, onChange) {
     catWrap.querySelectorAll("button[data-cat]").forEach((btn) => {
       btn.addEventListener("click", () => {
         state.category = btn.dataset.cat;
-        onChange();
+        onChange(`Filtered Category: ${btn.dataset.cat}`);
       });
     });
   }
@@ -121,7 +124,6 @@ export function renderFilterControls(products, state, onChange) {
     weightWrap.querySelectorAll("button[data-weight]").forEach((btn) => {
       btn.addEventListener("click", () => {
         state.weightGrams = btn.dataset.weight;
-        // Clear custom min/max weight if user selects an exact chip
         if (state.weightGrams !== "all") {
           state.minWeight = "";
           state.maxWeight = "";
@@ -130,15 +132,15 @@ export function renderFilterControls(products, state, onChange) {
           if (minW) minW.value = "";
           if (maxW) maxW.value = "";
         }
-        onChange();
+        onChange(`Filtered Weight: ${btn.dataset.weight === "all" ? "All" : formatWeight(btn.dataset.weight)}`);
       });
     });
   }
 
-  // Update slider ceiling dynamically based on max catalog price
+  // Dynamic price slider ceiling
   const maxCatalogPrice = Math.max(
     500,
-    Math.ceil(Math.max(...activeProducts.map((p) => Number(p.price) || 0), 2000) / 100) * 100
+    Math.ceil(Math.max(...activeProducts.map((p) => getProductPricing(p).sellingPrice || 0), 2000) / 100) * 100
   );
   const slider = document.getElementById("priceRangeSlider");
   const sliderLabel = document.getElementById("priceSliderValue");
@@ -164,14 +166,19 @@ export function bindFilterInputs(state, onChange) {
   const maxWeightInput = document.getElementById("maxWeightInput");
   const resetBtn = document.getElementById("resetFiltersBtn");
 
+  let searchLogTimer = null;
   searchInput?.addEventListener("input", (e) => {
     state.search = e.target.value;
     onChange();
+    if (searchLogTimer) clearTimeout(searchLogTimer);
+    if (state.search.trim().length >= 3) {
+      searchLogTimer = setTimeout(() => onChange(`Searched: "${state.search.trim()}"`), 900);
+    }
   });
 
   sortSelect?.addEventListener("change", (e) => {
     state.sort = e.target.value;
-    onChange();
+    onChange(`Sorted by: ${e.target.value}`);
   });
 
   minPriceInput?.addEventListener("input", (e) => {
@@ -220,6 +227,6 @@ export function bindFilterInputs(state, onChange) {
       priceSlider.value = priceSlider.max;
       if (priceSliderValue) priceSliderValue.textContent = `Up to ${formatBDT(priceSlider.max)}`;
     }
-    onChange();
+    onChange("Reset filters");
   });
 }

@@ -1,22 +1,35 @@
-import { BRAND, CATEGORIES } from "../config/brand.js";
-import { escapeHtml } from "../utils/sanitize.js";
-import { buildWhatsAppUrl, formatBDT, formatDateTime } from "../utils/format.js";
+import { BRAND } from "../config/brand.js";
+import { escapeHtml, sanitizeImageUrl } from "../utils/sanitize.js";
+import {
+  buildWhatsAppUrl,
+  formatBDT,
+  formatDateTime,
+  formatTimeOnly,
+  getLocalDateKey,
+  getProductImages,
+  getProductPricing,
+  getZoneLabel,
+} from "../utils/format.js";
 import { saveProduct, deleteProduct } from "../services/productService.js";
+import { addCategory, deleteCategory } from "../services/categoryService.js";
+import { uploadProductImageFile } from "../services/imageService.js";
 import { updateOrderStatus } from "../services/orderService.js";
 import { saveDiscountRule, deleteDiscountRule } from "../services/discountService.js";
 import { savePublicSettings, savePromoSettings } from "../services/settingsService.js";
+import { openImageLightbox } from "./lightboxUI.js";
 import { showToast } from "./toast.js";
 
 const TAB_TITLES = {
   overview: "Dashboard Overview",
-  products: "Product Catalog",
+  products: "Products & Categories",
   carts: "Active Carts & Customer Leads",
   orders: "Orders Management",
+  visitors: "Visitors & Daily Activity History",
   discounts: "Domain & User Discounts",
   offers: "First-Order Gift, Offer Banner & Payments",
 };
 
-export function renderAdminTab(tab, state) {
+export function renderAdminTab(tab, state, callbacks = {}) {
   const titleEl = document.getElementById("adminTabTitle");
   const container = document.getElementById("adminTabContent");
   if (!container) return;
@@ -47,6 +60,9 @@ export function renderAdminTab(tab, state) {
     case "orders":
       renderOrdersTab(container, state);
       break;
+    case "visitors":
+      renderVisitorsTab(container, state, callbacks);
+      break;
     case "discounts":
       renderDiscountsTab(container, state);
       break;
@@ -63,9 +79,13 @@ function renderOverviewTab(container, state) {
     .filter((o) => o.status !== "cancelled")
     .reduce((s, o) => s + Number(o.total || 0), 0);
   const pendingOrders = state.orders.filter((o) => o.status === "pending").length;
+  const totalVisits = Number(state.analyticsSummary?.totalVisits || 0);
+  const uniqueVisitors = Number(state.analyticsSummary?.uniqueVisitors || 0);
 
   container.innerHTML = `
     <div class="stats-grid">
+      <div class="stat-card"><span>Total Visits (All-Time)</span><strong>${totalVisits.toLocaleString()}</strong></div>
+      <div class="stat-card"><span>Unique Visitors (All-Time)</span><strong>${uniqueVisitors.toLocaleString()}</strong></div>
       <div class="stat-card"><span>Active Products</span><strong>${state.products.length}</strong></div>
       <div class="stat-card"><span>Live Active Carts</span><strong>${state.activeCarts.length}</strong></div>
       <div class="stat-card"><span>Pending Orders</span><strong>${pendingOrders}</strong></div>
@@ -91,14 +111,15 @@ function renderOverviewTab(container, state) {
         state.orders.length === 0
           ? `<p style="color:var(--text-muted); font-size:0.9rem;">No orders placed yet.</p>`
           : `<div class="data-table-wrap"><table class="data-table">
-               <thead><tr><th>Order</th><th>Customer</th><th>Total</th><th>Status</th></tr></thead>
+               <thead><tr><th>Order ID</th><th>Customer</th><th>Delivery</th><th>Total</th><th>Status</th></tr></thead>
                <tbody>
                  ${state.orders
                    .slice(0, 5)
                    .map(
                      (o) => `<tr>
-                       <td><strong>${escapeHtml(o.id)}</strong><br><small>${escapeHtml(formatDateTime(o.createdAt || o.createdAtMs))}</small></td>
+                       <td><strong>${escapeHtml(o.orderId || o.id)}</strong><br><small>${escapeHtml(formatDateTime(o.createdAt || o.createdAtMs))}</small></td>
                        <td>${escapeHtml(o.shipping?.name || "Customer")}<br><small>${escapeHtml(o.shipping?.phone || "")}</small></td>
+                       <td><small>${escapeHtml(o.shipping?.zoneLabel || getZoneLabel(o.shipping?.zone))}</small></td>
                        <td><strong>${formatBDT(o.total)}</strong></td>
                        <td><span class="status-pill status-${escapeHtml(o.status || "pending")}">${escapeHtml(o.status || "pending")}</span></td>
                      </tr>`
@@ -110,8 +131,42 @@ function renderOverviewTab(container, state) {
     </div>`;
 }
 
+// ==================== PRODUCTS & CATEGORIES TAB ====================
+
 function renderProductsTab(container, state) {
+  const categories = state.categories || [];
+
   container.innerHTML = `
+    <!-- Category Manager -->
+    <div class="panel-card">
+      <div class="panel-card-header">
+        <h3>Manage Categories (${categories.length})</h3>
+      </div>
+      <form id="addCategoryForm" style="display:flex; flex-wrap:wrap; gap:0.6rem; align-items:flex-end;">
+        <div class="form-group" style="flex:1; min-width:180px; margin-bottom:0;">
+          <label for="newCatName">New Category Name</label>
+          <input id="newCatName" class="input" type="text" required maxlength="40" placeholder="e.g. Ghee, Spices, Nuts" />
+        </div>
+        <div class="form-group" style="width:110px; margin-bottom:0;">
+          <label for="newCatEmoji">Icon (Emoji)</label>
+          <input id="newCatEmoji" class="input" type="text" maxlength="4" value="🌿" />
+        </div>
+        <button type="submit" class="btn btn-primary btn-sm" style="height:42px;">+ Add Category</button>
+      </form>
+      <div class="category-pill-list">
+        ${categories
+          .map(
+            (c) => `
+            <span class="category-pill-item">
+              <span>${escapeHtml(c.emoji || "🌿")} ${escapeHtml(c.name)}</span>
+              <button type="button" data-del-cat="${escapeHtml(c.id)}" title="Remove category" aria-label="Remove ${escapeHtml(c.name)}">&times;</button>
+            </span>`
+          )
+          .join("")}
+      </div>
+    </div>
+
+    <!-- Products Table -->
     <div class="panel-card">
       <div class="panel-card-header">
         <h3>All Products (${state.products.length})</h3>
@@ -125,6 +180,7 @@ function renderProductsTab(container, state) {
               <th>Category</th>
               <th>Weight</th>
               <th>Price</th>
+              <th>Media &amp; Gifts</th>
               <th>Stock</th>
               <th>Status</th>
               <th>Actions</th>
@@ -132,8 +188,11 @@ function renderProductsTab(container, state) {
           </thead>
           <tbody>
             ${state.products
-              .map(
-                (p) => `
+              .map((p) => {
+                const { actualPrice, sellingPrice, hasOffer } = getProductPricing(p);
+                const imgs = getProductImages(p);
+                const gifts = Array.isArray(p.giftOptions) ? p.giftOptions : [];
+                return `
                 <tr>
                   <td>
                     <strong style="font-family:var(--font-bn);">${escapeHtml(p.nameBn)}</strong>
@@ -141,27 +200,63 @@ function renderProductsTab(container, state) {
                   </td>
                   <td>${escapeHtml(p.category)}</td>
                   <td>${escapeHtml(p.weightLabel)} (${p.weightGrams}g)</td>
-                  <td><strong>${formatBDT(p.price)}</strong></td>
+                  <td>
+                    <strong>${formatBDT(sellingPrice)}</strong>
+                    ${hasOffer ? `<div style="font-size:0.78rem; color:var(--text-muted); text-decoration:line-through;">${formatBDT(actualPrice)}</div>` : ""}
+                  </td>
+                  <td>
+                    <div style="font-size:0.8rem;">📷 ${imgs.length} image${imgs.length === 1 ? "" : "s"}</div>
+                    <div style="font-size:0.8rem; color:var(--brand-gold-600);">🎁 ${gifts.length} gift option${gifts.length === 1 ? "" : "s"}</div>
+                  </td>
                   <td>${p.stock}</td>
                   <td><span class="status-pill ${p.active !== false ? "status-confirmed" : "status-cancelled"}">${p.active !== false ? "Active" : "Hidden"}</span></td>
                   <td style="white-space:nowrap;">
                     <button type="button" class="btn btn-outline btn-sm" data-edit-prod="${escapeHtml(p.id)}">Edit</button>
                     <button type="button" class="btn btn-danger btn-sm" data-del-prod="${escapeHtml(p.id)}">Delete</button>
                   </td>
-                </tr>`
-              )
+                </tr>`;
+              })
               .join("")}
           </tbody>
         </table>
       </div>
     </div>`;
 
-  document.getElementById("openAddProductBtn")?.addEventListener("click", () => openProductModal(null));
+  document.getElementById("addCategoryForm")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      await addCategory({
+        name: document.getElementById("newCatName").value,
+        emoji: document.getElementById("newCatEmoji").value,
+      });
+      e.target.reset();
+      document.getElementById("newCatEmoji").value = "🌿";
+      showToast("Category added.", "success");
+    } catch (err) {
+      showToast(err.message || "Could not add category.", "error");
+    }
+  });
+
+  container.querySelectorAll("[data-del-cat]").forEach((btn) =>
+    btn.addEventListener("click", async () => {
+      if (!confirm("Remove this category?")) return;
+      try {
+        await deleteCategory(btn.dataset.delCat);
+        showToast("Category removed.", "info");
+      } catch (err) {
+        showToast(err.message || "Could not remove category.", "error");
+      }
+    })
+  );
+
+  document.getElementById("openAddProductBtn")?.addEventListener("click", () =>
+    openProductModal(null, state.categories)
+  );
 
   container.querySelectorAll("[data-edit-prod]").forEach((btn) =>
     btn.addEventListener("click", () => {
       const prod = state.products.find((p) => p.id === btn.dataset.editProd);
-      if (prod) openProductModal(prod);
+      if (prod) openProductModal(prod, state.categories);
     })
   );
 
@@ -178,13 +273,30 @@ function renderProductsTab(container, state) {
   );
 }
 
-function openProductModal(product) {
+function openProductModal(product, categories = []) {
   const backdrop = document.getElementById("adminProductModalBackdrop");
   const titleEl = document.getElementById("adminProductModalTitle");
   const body = document.getElementById("adminProductModalBody");
   if (!backdrop || !body) return;
 
   titleEl.textContent = product ? "Edit Product" : "Add New Product";
+
+  const { actualPrice, offerPrice } = product
+    ? getProductPricing(product)
+    : { actualPrice: "", offerPrice: "" };
+
+  // Mutable modal state for multi-images & gift add-ons
+  let images = product ? [...getProductImages(product)] : [];
+  let giftOptions = product && Array.isArray(product.giftOptions)
+    ? product.giftOptions.map((g) => ({ ...g }))
+    : [];
+
+  const categoryNames = Array.from(
+    new Set([
+      ...(categories || []).map((c) => c.name).filter(Boolean),
+      ...(product?.category ? [product.category] : []),
+    ])
+  );
 
   body.innerHTML = `
     <form id="adminProductForm">
@@ -203,9 +315,11 @@ function openProductModal(product) {
         <div class="form-group">
           <label for="pCategory">Category *</label>
           <select id="pCategory" class="select">
-            ${CATEGORIES.map(
-              (c) => `<option value="${c}" ${product?.category === c ? "selected" : ""}>${c}</option>`
-            ).join("")}
+            ${categoryNames
+              .map(
+                (c) => `<option value="${escapeHtml(c)}" ${product?.category === c ? "selected" : ""}>${escapeHtml(c)}</option>`
+              )
+              .join("")}
           </select>
         </div>
         <div class="form-group">
@@ -216,18 +330,43 @@ function openProductModal(product) {
 
       <div class="form-row">
         <div class="form-group">
-          <label for="pPrice">Price (BDT) *</label>
-          <input id="pPrice" class="input" type="number" min="1" required value="${product?.price ?? ""}" />
+          <label for="pActualPrice">Actual Price (BDT) *</label>
+          <input id="pActualPrice" class="input" type="number" min="1" required placeholder="e.g. 1800" value="${actualPrice}" />
         </div>
         <div class="form-group">
-          <label for="pStock">Stock Quantity *</label>
-          <input id="pStock" class="input" type="number" min="0" required value="${product?.stock ?? 20}" />
+          <label for="pOfferPrice">Offer Price (BDT, Optional — crosses out actual price)</label>
+          <input id="pOfferPrice" class="input" type="number" min="1" placeholder="Leave blank if no offer" value="${offerPrice ?? ""}" />
         </div>
       </div>
 
+      <div class="form-group" style="max-width:220px;">
+        <label for="pStock">Stock Quantity *</label>
+        <input id="pStock" class="input" type="number" min="0" required value="${product?.stock ?? 20}" />
+      </div>
+
+      <!-- Multi-Image Uploader (Local Device + URL + Swap + Preview) -->
       <div class="form-group">
-        <label for="pImageUrl">Product Image URL (HTTPS or ./assets/...)</label>
-        <input id="pImageUrl" class="input" type="url" placeholder="https://..." value="${escapeHtml(product?.imageUrl || "")}" />
+        <label>Product Images (Multiple allowed — Upload from device or add URL)</label>
+        <div class="upload-dropzone">
+          <input id="pImageFileInput" type="file" accept="image/*" multiple style="display:none;" />
+          <button id="triggerFileUploadBtn" type="button" class="btn btn-outline btn-sm">📁 Upload Image(s) from Device</button>
+          <span id="uploadProgressText" style="display:block; font-size:0.78rem; color:var(--text-muted); margin-top:0.45rem;">Images are automatically compressed for fast loading. First image is the main cover.</span>
+        </div>
+        <div style="display:flex; gap:0.5rem;">
+          <input id="pImageUrlInput" class="input" type="url" placeholder="Or paste HTTPS image URL..." />
+          <button id="addImageUrlBtn" type="button" class="btn btn-outline btn-sm">Add URL</button>
+        </div>
+        <div id="adminImagesPreviewGrid" class="admin-img-grid"></div>
+      </div>
+
+      <!-- Per-Product Gift Items Builder -->
+      <div class="form-group">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.4rem;">
+          <label style="margin:0;">Gift Items List (Optional Paid Add-ons)</label>
+          <button id="addGiftOptionRowBtn" type="button" class="btn btn-outline btn-sm">+ Add Gift Item</button>
+        </div>
+        <small style="color:var(--text-muted); margin-bottom:0.5rem;">Customers can select any ONE gift item from this list by paying its extra cost.</small>
+        <div id="adminGiftOptionsBuilder"></div>
       </div>
 
       <div class="form-group">
@@ -240,23 +379,184 @@ function openProductModal(product) {
         Show product on storefront
       </label>
 
-      <button type="submit" class="btn btn-primary btn-block">${product ? "Save Changes" : "Create Product"}</button>
+      <button id="saveProductSubmitBtn" type="submit" class="btn btn-primary btn-block">${product ? "Save Changes" : "Create Product"}</button>
     </form>`;
 
+  function renderImagesPreview() {
+    const grid = document.getElementById("adminImagesPreviewGrid");
+    if (!grid) return;
+    if (images.length === 0) {
+      grid.innerHTML = `<p style="grid-column:1/-1; font-size:0.82rem; color:var(--text-muted);">No images added yet.</p>`;
+      return;
+    }
+    grid.innerHTML = images
+      .map(
+        (src, idx) => `
+        <div class="admin-img-tile ${idx === 0 ? "primary" : ""}">
+          <div class="admin-img-thumb" data-preview-img="${idx}" title="Click to preview & zoom">
+            <img src="${escapeHtml(src)}" alt="Product image ${idx + 1}" />
+            ${idx === 0 ? `<span class="admin-img-badge">Primary</span>` : ""}
+          </div>
+          <div class="admin-img-actions">
+            <button type="button" data-move-left="${idx}" ${idx === 0 ? "disabled" : ""} title="Swap left">&larr;</button>
+            <button type="button" data-move-right="${idx}" ${idx === images.length - 1 ? "disabled" : ""} title="Swap right">&rarr;</button>
+            <button type="button" data-preview-img="${idx}" title="Zoom preview">🔍</button>
+            <button type="button" data-remove-img="${idx}" style="color:var(--danger-600);" title="Remove">&times;</button>
+          </div>
+        </div>`
+      )
+      .join("");
+
+    grid.querySelectorAll("[data-move-left]").forEach((btn) =>
+      btn.addEventListener("click", () => {
+        const i = Number(btn.dataset.moveLeft);
+        if (i > 0) {
+          [images[i - 1], images[i]] = [images[i], images[i - 1]];
+          renderImagesPreview();
+        }
+      })
+    );
+    grid.querySelectorAll("[data-move-right]").forEach((btn) =>
+      btn.addEventListener("click", () => {
+        const i = Number(btn.dataset.moveRight);
+        if (i < images.length - 1) {
+          [images[i + 1], images[i]] = [images[i], images[i + 1]];
+          renderImagesPreview();
+        }
+      })
+    );
+    grid.querySelectorAll("[data-preview-img]").forEach((el) =>
+      el.addEventListener("click", () => {
+        openImageLightbox(images, Number(el.dataset.previewImg), "Product Image Preview");
+      })
+    );
+    grid.querySelectorAll("[data-remove-img]").forEach((btn) =>
+      btn.addEventListener("click", () => {
+        images.splice(Number(btn.dataset.removeImg), 1);
+        renderImagesPreview();
+      })
+    );
+  }
+
+  function renderGiftBuilder() {
+    const wrap = document.getElementById("adminGiftOptionsBuilder");
+    if (!wrap) return;
+    if (giftOptions.length === 0) {
+      wrap.innerHTML = `<p style="font-size:0.82rem; color:var(--text-muted);">No gift add-on items configured for this product.</p>`;
+      return;
+    }
+    wrap.innerHTML = giftOptions
+      .map(
+        (g, idx) => `
+        <div class="gift-builder-row">
+          <input class="input" type="text" data-gift-name="${idx}" placeholder="Gift item name (e.g. Wooden Honey Dipper)" value="${escapeHtml(g.name || "")}" />
+          <input class="input" type="number" min="0" data-gift-price="${idx}" placeholder="Extra ৳" value="${g.extraPrice ?? 0}" />
+          <button type="button" class="btn btn-danger btn-sm" data-gift-del="${idx}">&times;</button>
+        </div>`
+      )
+      .join("");
+
+    wrap.querySelectorAll("[data-gift-name]").forEach((inp) =>
+      inp.addEventListener("input", (e) => {
+        giftOptions[Number(inp.dataset.giftName)].name = e.target.value;
+      })
+    );
+    wrap.querySelectorAll("[data-gift-price]").forEach((inp) =>
+      inp.addEventListener("input", (e) => {
+        giftOptions[Number(inp.dataset.giftPrice)].extraPrice = Number(e.target.value || 0);
+      })
+    );
+    wrap.querySelectorAll("[data-gift-del]").forEach((btn) =>
+      btn.addEventListener("click", () => {
+        giftOptions.splice(Number(btn.dataset.giftDel), 1);
+        renderGiftBuilder();
+      })
+    );
+  }
+
+  renderImagesPreview();
+  renderGiftBuilder();
   backdrop.classList.remove("hidden");
 
+  // File upload handler
+  const fileInput = document.getElementById("pImageFileInput");
+  document.getElementById("triggerFileUploadBtn")?.addEventListener("click", () => fileInput?.click());
+
+  fileInput?.addEventListener("change", async (e) => {
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
+
+    const statusEl = document.getElementById("uploadProgressText");
+    if (statusEl) statusEl.textContent = `Processing ${files.length} image(s)...`;
+
+    for (const file of files) {
+      if (images.length >= 8) {
+        showToast("Maximum 8 images per product.", "info");
+        break;
+      }
+      try {
+        const res = await uploadProductImageFile(file);
+        images.push(res.url);
+        renderImagesPreview();
+      } catch (err) {
+        showToast(err.message || `Failed to upload ${file.name}`, "error");
+      }
+    }
+
+    if (statusEl) statusEl.textContent = `${images.length} image(s) ready. Click any image to preview/zoom or use arrows to swap order.`;
+    fileInput.value = "";
+  });
+
+  // Add external image URL
+  document.getElementById("addImageUrlBtn")?.addEventListener("click", () => {
+    const inp = document.getElementById("pImageUrlInput");
+    const safe = sanitizeImageUrl(inp?.value || "");
+    if (!safe) {
+      showToast("Please enter a valid HTTPS image URL.", "error");
+      return;
+    }
+    if (images.length >= 8) {
+      showToast("Maximum 8 images per product.", "info");
+      return;
+    }
+    images.push(safe);
+    inp.value = "";
+    renderImagesPreview();
+  });
+
+  // Add gift option row
+  document.getElementById("addGiftOptionRowBtn")?.addEventListener("click", () => {
+    giftOptions.push({
+      id: `gift-${Date.now().toString(36)}-${giftOptions.length}`,
+      name: "",
+      extraPrice: 30,
+    });
+    renderGiftBuilder();
+  });
+
+  // Submit product
   document.getElementById("adminProductForm")?.addEventListener("submit", async (e) => {
     e.preventDefault();
+    const saveBtn = document.getElementById("saveProductSubmitBtn");
+    saveBtn.disabled = true;
+    saveBtn.textContent = "Saving...";
+
     try {
+      const actualVal = Number(document.getElementById("pActualPrice").value);
+      const offerRaw = document.getElementById("pOfferPrice").value.trim();
+      const offerVal = offerRaw !== "" ? Number(offerRaw) : null;
+
       await saveProduct({
         id: product?.id,
         nameBn: document.getElementById("pNameBn").value,
         nameEn: document.getElementById("pNameEn").value,
         category: document.getElementById("pCategory").value,
         weightGrams: Number(document.getElementById("pWeightGrams").value),
-        price: Number(document.getElementById("pPrice").value),
+        actualPrice: actualVal,
+        offerPrice: offerVal,
         stock: Number(document.getElementById("pStock").value),
-        imageUrl: document.getElementById("pImageUrl").value,
+        images,
+        giftOptions: giftOptions.filter((g) => String(g.name || "").trim()),
         description: document.getElementById("pDescription").value,
         active: document.getElementById("pActive").checked,
       });
@@ -264,9 +564,13 @@ function openProductModal(product) {
       backdrop.classList.add("hidden");
     } catch (err) {
       showToast(err.message || "Could not save product.", "error");
+      saveBtn.disabled = false;
+      saveBtn.textContent = product ? "Save Changes" : "Create Product";
     }
   });
 }
+
+// ==================== ACTIVE CARTS TAB ====================
 
 function renderCartsTableHtml(carts) {
   return `
@@ -285,7 +589,10 @@ function renderCartsTableHtml(carts) {
           ${carts
             .map((cart) => {
               const itemsText = (cart.items || [])
-                .map((i) => `${i.nameBn} (${i.weightLabel}) x${i.qty}`)
+                .map((i) => {
+                  const g = i.selectedGift ? ` + Gift: ${i.selectedGift.name}` : "";
+                  return `${i.nameBn} (${i.weightLabel})${g} x${i.qty}`;
+                })
                 .join(", ");
               const followMsg = `আসসালামু আলাইকুম ${cart.userName || ""}! আপনি ${BRAND.nameBn}-এ আপনার কার্টে ${itemsText} যোগ করেছেন। অর্ডার কনফার্ম করতে বা কোনো প্রশ্ন থাকলে আমাদের জানাতে পারেন।`;
               const waLink = cart.userPhone ? buildWhatsAppUrl(cart.userPhone, followMsg) : "";
@@ -300,7 +607,11 @@ function renderCartsTableHtml(carts) {
                 <td>${(cart.items || [])
                   .map(
                     (i) =>
-                      `<div>&bull; ${escapeHtml(i.nameBn)} (${escapeHtml(i.weightLabel)}) &times; ${i.qty}</div>`
+                      `<div>&bull; ${escapeHtml(i.nameBn)} (${escapeHtml(i.weightLabel)}) &times; ${i.qty}${
+                        i.selectedGift
+                          ? ` <span style="color:var(--brand-gold-600); font-size:0.78rem;">[🎁 ${escapeHtml(i.selectedGift.name)} +${formatBDT(i.selectedGift.extraPrice)}]</span>`
+                          : ""
+                      }</div>`
                   )
                   .join("")}</td>
                 <td><strong>${formatBDT(cart.subtotal)}</strong></td>
@@ -337,6 +648,8 @@ function renderCartsTab(container, state) {
     </div>`;
 }
 
+// ==================== ORDERS TAB ====================
+
 function renderOrdersTab(container, state) {
   container.innerHTML = `
     <div class="panel-card">
@@ -350,9 +663,9 @@ function renderOrdersTab(container, state) {
                <table class="data-table">
                  <thead>
                    <tr>
-                     <th>Order</th>
-                     <th>Customer &amp; Shipping</th>
-                     <th>Items &amp; Offers</th>
+                     <th>Order ID</th>
+                     <th>Customer &amp; Delivery</th>
+                     <th>Items &amp; Add-ons</th>
                      <th>Total</th>
                      <th>Status</th>
                    </tr>
@@ -363,19 +676,32 @@ function renderOrdersTab(container, state) {
                        (o) => `
                        <tr>
                          <td>
-                           <strong>${escapeHtml(o.id)}</strong>
+                           <strong>${escapeHtml(o.orderId || o.id)}</strong>
                            <div style="font-size:0.78rem; color:var(--text-muted);">${escapeHtml(formatDateTime(o.createdAt || o.createdAtMs))}</div>
                            <div style="font-size:0.78rem; text-transform:uppercase;">${escapeHtml(o.paymentMethod || "cod")}</div>
                          </td>
                          <td>
                            <strong>${escapeHtml(o.shipping?.name || "")}</strong>
                            <div style="font-size:0.82rem;">${escapeHtml(o.shipping?.phone || "")}</div>
-                           <div style="font-size:0.8rem; color:var(--text-muted); max-width:220px;">${escapeHtml(o.shipping?.address || "")}</div>
+                           <div style="font-size:0.78rem; font-weight:600; color:var(--brand-green-800);">${escapeHtml(o.shipping?.zoneLabel || getZoneLabel(o.shipping?.zone))} (${o.deliveryFee === 0 ? "Free" : formatBDT(o.deliveryFee)})</div>
+                           <div style="font-size:0.8rem; color:var(--text-muted); max-width:230px;">${escapeHtml(o.shipping?.address || "")}</div>
                          </td>
                          <td>
-                           ${(o.items || []).map((i) => `<div>${escapeHtml(i.nameBn)} (${escapeHtml(i.weightLabel)}) &times; ${i.qty}</div>`).join("")}
-                           ${o.discount ? `<div style="color:var(--success-600); font-size:0.82rem; font-weight:600;">Discount: -${formatBDT(o.discount.amount)} (${escapeHtml(o.discount.label)})</div>` : ""}
-                           ${o.giftItem ? `<div style="color:var(--brand-gold-600); font-size:0.82rem; font-weight:700;">First-Order Gift: ${escapeHtml(o.giftItem.nameBn)} (${escapeHtml(o.giftItem.weightLabel)})</div>` : ""}
+                           ${(o.items || [])
+                             .map(
+                               (i) => `
+                               <div>
+                                 ${escapeHtml(i.nameBn)} (${escapeHtml(i.weightLabel)}) &times; ${i.qty}
+                                 ${
+                                   i.selectedGift
+                                     ? `<div style="font-size:0.78rem; color:var(--brand-gold-600); padding-left:0.6rem;">🎁 Gift: ${escapeHtml(i.selectedGift.name)} (+${formatBDT(i.selectedGift.extraPrice)})</div>`
+                                     : ""
+                                 }
+                               </div>`
+                             )
+                             .join("")}
+                           ${o.discount ? `<div style="color:var(--success-600); font-size:0.82rem; font-weight:600; margin-top:0.2rem;">Discount: -${formatBDT(o.discount.amount)} (${escapeHtml(o.discount.label)})</div>` : ""}
+                           ${o.giftItem ? `<div style="color:var(--brand-gold-600); font-size:0.82rem; font-weight:700; margin-top:0.2rem;">First-Order Gift: ${escapeHtml(o.giftItem.nameBn)} (${escapeHtml(o.giftItem.weightLabel)})</div>` : ""}
                          </td>
                          <td><strong>${formatBDT(o.total)}</strong></td>
                          <td>
@@ -405,6 +731,154 @@ function renderOrdersTab(container, state) {
     })
   );
 }
+
+// ==================== VISITORS & DAILY ACTIVITY TAB ====================
+
+function renderVisitorsTab(container, state, { onSelectAnalyticsDate }) {
+  const summary = state.analyticsSummary || { totalVisits: 0, uniqueVisitors: 0 };
+  const selectedDate = state.selectedAnalyticsDate || getLocalDateKey();
+  const dayStats = state.selectedDayStats || { date: selectedDate, totalVisits: 0, uniqueVisitors: 0, pageViews: 0 };
+  const visitors = state.selectedDayVisitors || [];
+  const recentDays = state.recentAnalyticsDays || [];
+
+  const todayKey = getLocalDateKey();
+  const yest = new Date();
+  yest.setDate(yest.getDate() - 1);
+  const yesterdayKey = getLocalDateKey(yest);
+
+  container.innerHTML = `
+    <div class="stats-grid">
+      <div class="stat-card"><span>Total Visits (Since Launch)</span><strong>${Number(summary.totalVisits || 0).toLocaleString()}</strong></div>
+      <div class="stat-card"><span>Unique Visitors (Since Launch)</span><strong>${Number(summary.uniqueVisitors || 0).toLocaleString()}</strong></div>
+      <div class="stat-card"><span>Visits on ${escapeHtml(selectedDate)}</span><strong>${Number(dayStats.totalVisits || 0).toLocaleString()}</strong></div>
+      <div class="stat-card"><span>Unique Visitors on ${escapeHtml(selectedDate)}</span><strong>${Number(dayStats.uniqueVisitors || 0).toLocaleString()}</strong></div>
+    </div>
+
+    <div class="panel-card">
+      <div class="panel-card-header">
+        <h3>Select Day to Inspect Visitors &amp; Activity</h3>
+        <div style="display:flex; flex-wrap:wrap; gap:0.5rem; align-items:center;">
+          <input id="analyticsDatePicker" class="input" type="date" value="${escapeHtml(selectedDate)}" max="${escapeHtml(todayKey)}" style="width:auto;" />
+          <button id="pickTodayBtn" type="button" class="btn btn-outline btn-sm">Today</button>
+          <button id="pickYesterdayBtn" type="button" class="btn btn-outline btn-sm">Yesterday</button>
+          <button id="refreshAnalyticsBtn" type="button" class="btn btn-primary btn-sm">Refresh</button>
+        </div>
+      </div>
+
+      ${
+        recentDays.length > 0
+          ? `<div>
+               <small style="color:var(--text-muted); font-weight:600;">Recent Active Days:</small>
+               <div class="day-chips">
+                 ${recentDays
+                   .map(
+                     (d) => `
+                     <button type="button" class="chip ${d.date === selectedDate ? "active" : ""}" data-pick-day="${escapeHtml(d.date)}">
+                       ${escapeHtml(d.date)} (${d.totalVisits || 0} visits / ${d.uniqueVisitors || 0} unique)
+                     </button>`
+                   )
+                   .join("")}
+               </div>
+             </div>`
+          : ""
+      }
+    </div>
+
+    <div class="panel-card">
+      <div class="panel-card-header">
+        <h3>Visitors on ${escapeHtml(selectedDate)} (${visitors.length} session${visitors.length === 1 ? "" : "s"})</h3>
+      </div>
+
+      ${
+        state.loadingVisitors
+          ? `<p style="color:var(--text-muted);">Loading visitor records...</p>`
+          : visitors.length === 0
+            ? `<p style="color:var(--text-muted);">No visitor sessions recorded for ${escapeHtml(selectedDate)}.</p>`
+            : `<div class="data-table-wrap">
+                 <table class="data-table">
+                   <thead>
+                     <tr>
+                       <th>Visitor</th>
+                       <th>Device &amp; Source</th>
+                       <th>First Seen / Last Active</th>
+                       <th>Activities</th>
+                     </tr>
+                   </thead>
+                   <tbody>
+                     ${visitors
+                       .map((v, idx) => {
+                         const acts = Array.isArray(v.activities) ? v.activities : [];
+                         return `
+                         <tr>
+                           <td>
+                             <strong>${escapeHtml(v.userName || "Guest")}</strong>
+                             ${v.userEmail ? `<div style="font-size:0.78rem; color:var(--brand-green-800);">${escapeHtml(v.userEmail)}</div>` : ""}
+                             <div style="font-size:0.74rem; color:var(--text-muted);">ID: ${escapeHtml((v.visitorId || v.id || "").slice(0, 14))}</div>
+                           </td>
+                           <td>
+                             <div>${escapeHtml(v.device || "Web")} &bull; ${escapeHtml(v.browser || "")}</div>
+                             <div style="font-size:0.78rem; color:var(--text-muted);">Source: ${escapeHtml(v.referrer || "Direct")}</div>
+                           </td>
+                           <td>
+                             <div style="font-size:0.82rem;">Start: ${escapeHtml(formatTimeOnly(v.firstSeenMs))}</div>
+                             <div style="font-size:0.82rem; color:var(--text-muted);">Last: ${escapeHtml(formatTimeOnly(v.lastActiveMs))}</div>
+                           </td>
+                           <td>
+                             <button type="button" class="btn btn-outline btn-sm" data-toggle-timeline="tl-${idx}">
+                               View ${acts.length} Action${acts.length === 1 ? "" : "s"}
+                             </button>
+                             <div id="tl-${idx}" class="activity-timeline hidden">
+                               ${
+                                 acts.length === 0
+                                   ? `<div style="font-size:0.8rem; color:var(--text-muted);">Visited page</div>`
+                                   : acts
+                                       .map(
+                                         (a) => `
+                                         <div class="activity-item">
+                                           <span>${escapeHtml(a.action)}</span>
+                                           <span style="color:var(--text-muted); white-space:nowrap;">${escapeHtml(formatTimeOnly(a.at))}</span>
+                                         </div>`
+                                       )
+                                       .join("")
+                               }
+                             </div>
+                           </td>
+                         </tr>`;
+                       })
+                       .join("")}
+                   </tbody>
+                 </table>
+               </div>`
+      }
+    </div>`;
+
+  document.getElementById("analyticsDatePicker")?.addEventListener("change", (e) => {
+    if (e.target.value && onSelectAnalyticsDate) onSelectAnalyticsDate(e.target.value);
+  });
+  document.getElementById("pickTodayBtn")?.addEventListener("click", () => {
+    if (onSelectAnalyticsDate) onSelectAnalyticsDate(todayKey);
+  });
+  document.getElementById("pickYesterdayBtn")?.addEventListener("click", () => {
+    if (onSelectAnalyticsDate) onSelectAnalyticsDate(yesterdayKey);
+  });
+  document.getElementById("refreshAnalyticsBtn")?.addEventListener("click", () => {
+    if (onSelectAnalyticsDate) onSelectAnalyticsDate(selectedDate);
+  });
+
+  container.querySelectorAll("[data-pick-day]").forEach((btn) =>
+    btn.addEventListener("click", () => {
+      if (onSelectAnalyticsDate) onSelectAnalyticsDate(btn.dataset.pickDay);
+    })
+  );
+
+  container.querySelectorAll("[data-toggle-timeline]").forEach((btn) =>
+    btn.addEventListener("click", () => {
+      document.getElementById(btn.dataset.toggleTimeline)?.classList.toggle("hidden");
+    })
+  );
+}
+
+// ==================== DISCOUNTS TAB ====================
 
 function renderDiscountsTab(container, state) {
   container.innerHTML = `
@@ -522,13 +996,16 @@ function renderDiscountsTab(container, state) {
   );
 }
 
+// ==================== GIFTS, BANNER & PAYMENTS TAB ====================
+
 function renderOffersAndSettingsTab(container, state) {
   const giftCfg = state.promoSettings?.firstOrderGift || { enabled: false, productId: "" };
   const bannerCfg = state.publicSettings?.offerBanner || { enabled: false, text: "" };
   const pmCfg = state.publicSettings?.paymentMethods || { cod: true, whatsapp: true, bkash: false, sslcommerz: false };
+  const campusPickupEnabled = state.publicSettings?.campusPickupEnabled !== false;
 
   container.innerHTML = `
-    <!-- 1. First-Order Gift Control -->
+    <!-- 1. First-Order Complimentary Gift Control -->
     <div class="panel-card">
       <div class="panel-card-header">
         <h3>First-Order Complimentary Gift</h3>
@@ -555,7 +1032,7 @@ function renderOffersAndSettingsTab(container, state) {
             ${state.products
               .map(
                 (p) =>
-                  `<option value="${escapeHtml(p.id)}" ${giftCfg.productId === p.id ? "selected" : ""}>${escapeHtml(p.nameBn)} (${escapeHtml(p.weightLabel)}) — ${formatBDT(p.price)}</option>`
+                  `<option value="${escapeHtml(p.id)}" ${giftCfg.productId === p.id ? "selected" : ""}>${escapeHtml(p.nameBn)} (${escapeHtml(p.weightLabel)}) — ${formatBDT(getProductPricing(p).sellingPrice)}</option>`
               )
               .join("")}
           </select>
@@ -565,19 +1042,16 @@ function renderOffersAndSettingsTab(container, state) {
       </form>
     </div>
 
-    <!-- 2. Optional Storefront Offer Message -->
+    <!-- 2. Optional Storefront Offer Message, Delivery & Payments -->
     <div class="panel-card">
       <div class="panel-card-header">
-        <h3>Storefront Offer / Announcement Message (Optional)</h3>
+        <h3>Storefront Offer Banner, Delivery &amp; Payments</h3>
       </div>
-      <p style="font-size:0.84rem; color:var(--text-muted); margin-bottom:1rem;">
-        Disabled by default so discounts and gifts stay completely private. Turn this on anytime if you want to display a custom offer message at the top of the storefront.
-      </p>
       <form id="publicSettingsForm">
         <div class="toggle-row">
           <div>
             <strong>Display Offer Banner on Storefront</strong>
-            <div style="font-size:0.8rem; color:var(--text-muted);">Shows the message below across the top of the homepage.</div>
+            <div style="font-size:0.8rem; color:var(--text-muted);">Disabled by default. Turn on anytime to display an announcement at the top of the homepage.</div>
           </div>
           <label class="switch">
             <input id="bannerEnabledToggle" type="checkbox" ${bannerCfg.enabled ? "checked" : ""} />
@@ -592,7 +1066,18 @@ function renderOffersAndSettingsTab(container, state) {
 
         <hr style="border:none; border-top:1px solid var(--border-light); margin:1.25rem 0;" />
 
-        <h3 style="margin-bottom:0.85rem;">Delivery Fees &amp; Payment Gateways</h3>
+        <h3 style="margin-bottom:0.85rem;">Delivery Options</h3>
+        <div class="toggle-row">
+          <div>
+            <strong>MBSTU Campus Pickup (Free — ৳0)</strong>
+            <div style="font-size:0.8rem; color:var(--text-muted);">Allow customers to choose free pickup at MBSTU campus during checkout.</div>
+          </div>
+          <label class="switch">
+            <input id="campusPickupToggle" type="checkbox" ${campusPickupEnabled ? "checked" : ""} />
+            <span class="slider"></span>
+          </label>
+        </div>
+
         <div class="form-row">
           <div class="form-group">
             <label for="feeInsideInput">Delivery Inside ${escapeHtml(BRAND.city)} (৳)</label>
@@ -604,6 +1089,9 @@ function renderOffersAndSettingsTab(container, state) {
           </div>
         </div>
 
+        <hr style="border:none; border-top:1px solid var(--border-light); margin:1.25rem 0;" />
+
+        <h3 style="margin-bottom:0.85rem;">Payment Gateways</h3>
         <div class="form-group">
           <label for="workerUrlInput">Cloudflare Payment Worker URL (for future bKash / SSLCommerz)</label>
           <input id="workerUrlInput" class="input" type="url" placeholder="https://pipilikar-payments.your-subdomain.workers.dev" value="${escapeHtml(state.publicSettings?.paymentWorkerUrl || "")}" />
@@ -662,6 +1150,7 @@ function renderOffersAndSettingsTab(container, state) {
           enabled: document.getElementById("bannerEnabledToggle").checked,
           text: document.getElementById("bannerTextInput").value,
         },
+        campusPickupEnabled: document.getElementById("campusPickupToggle").checked,
         deliveryFeeInside: Number(document.getElementById("feeInsideInput").value || 0),
         deliveryFeeOutside: Number(document.getElementById("feeOutsideInput").value || 0),
         paymentWorkerUrl: document.getElementById("workerUrlInput").value,

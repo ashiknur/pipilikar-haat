@@ -60,7 +60,7 @@
           <span>Overview</span>
         </button>
         <button class="admin-nav-btn" data-tab="products" type="button">
-          <span>Products</span>
+          <span>Products &amp; Categories</span>
         </button>
         <button class="admin-nav-btn" data-tab="carts" type="button">
           <span>Active Carts</span>
@@ -69,6 +69,9 @@
         <button class="admin-nav-btn" data-tab="orders" type="button">
           <span>Orders</span>
           <span id="orderAlertBadge" class="badge-count hidden">0</span>
+        </button>
+        <button class="admin-nav-btn" data-tab="visitors" type="button">
+          <span>Visitors &amp; Activity</span>
         </button>
         <button class="admin-nav-btn" data-tab="discounts" type="button">
           <span>Discounts</span>
@@ -97,7 +100,7 @@
       </div>
 
       <div id="adminFirebaseNotice" class="alert-banner hidden">
-        <strong>Local Preview Mode:</strong> Paste your Firebase project config into <code>js/config/firebase.js</code> to enable live cloud sync, multi-device cart alerts, and Firestore security rules.
+        <strong>Local Preview Mode:</strong> Paste your Firebase project config into <code>js/config/firebase.js</code> to enable live cloud sync, multi-device cart alerts, visitor analytics, and Firestore security rules.
       </div>
 
       <div id="adminTabContent"></div>

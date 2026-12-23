@@ -37,6 +37,7 @@ async function ensureUserDoc(user, extra = {}) {
       displayName: extra.displayName || user.displayName || "Customer",
       phone: extra.phone || "",
       address: extra.address || "",
+      defaultZone: extra.defaultZone || "inside",
       orderCount: 0,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -66,6 +67,7 @@ export async function getUserProfile(uid) {
       orderCount: 0,
       phone: "",
       address: "",
+      defaultZone: "inside",
     });
   }
   try {
@@ -78,10 +80,12 @@ export async function getUserProfile(uid) {
 
 export async function updateUserProfile(uid, updates) {
   if (!uid) return;
+  const allowedZones = ["campus_pickup", "inside", "outside"];
   const safeUpdates = {
     displayName: String(updates.displayName || "").trim().slice(0, 80),
     phone: String(updates.phone || "").trim().slice(0, 20),
     address: String(updates.address || "").trim().slice(0, 300),
+    defaultZone: allowedZones.includes(updates.defaultZone) ? updates.defaultZone : "inside",
   };
 
   if (!isFirebaseConfigured) {
@@ -91,9 +95,22 @@ export async function updateUserProfile(uid, updates) {
     return;
   }
 
+  if (auth?.currentUser && safeUpdates.displayName) {
+    await updateProfile(auth.currentUser, { displayName: safeUpdates.displayName }).catch(() => {});
+  }
+
+  const userRef = doc(db, "users", uid);
+  const existing = await getDoc(userRef);
+  const orderCount = existing.exists() ? Number(existing.data().orderCount || 0) : 0;
+
   await setDoc(
-    doc(db, "users", uid),
-    { ...safeUpdates, updatedAt: serverTimestamp() },
+    userRef,
+    {
+      uid,
+      ...safeUpdates,
+      orderCount,
+      updatedAt: serverTimestamp(),
+    },
     { merge: true }
   );
 }
@@ -136,6 +153,7 @@ export async function loginWithEmail(email, password) {
         displayName: user.displayName,
         phone: "",
         address: "",
+        defaultZone: "inside",
         orderCount: 0,
       });
     }
@@ -164,6 +182,7 @@ export async function registerWithEmail({ name, email, password, phone }) {
       displayName: user.displayName,
       phone: phone || "",
       address: "",
+      defaultZone: "inside",
       orderCount: 0,
     });
     notifyLocalAuth();

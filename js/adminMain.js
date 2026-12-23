@@ -1,6 +1,7 @@
 import { isFirebaseConfigured } from "./config/firebase.js";
 import { subscribeAuth, loginWithEmail, loginWithGoogle, logout } from "./services/authService.js";
 import { subscribeProducts, seedDefaultProducts } from "./services/productService.js";
+import { subscribeCategories } from "./services/categoryService.js";
 import { subscribeAllOrders } from "./services/orderService.js";
 import { subscribeDiscountRules } from "./services/discountService.js";
 import { subscribePublicSettings, subscribePromoSettings } from "./services/settingsService.js";
@@ -8,24 +9,63 @@ import {
   subscribeActiveCartsForAdmin,
   requestBrowserNotifications,
 } from "./services/notificationService.js";
+import {
+  getAnalyticsSummary,
+  getRecentAnalyticsDays,
+  getDayAnalytics,
+} from "./services/analyticsService.js";
+import { getLocalDateKey } from "./utils/format.js";
 import { renderAdminTab } from "./ui/adminUI.js";
 import { showToast } from "./ui/toast.js";
 
 const adminState = {
   activeTab: "overview",
   products: [],
+  categories: [],
   activeCarts: [],
   orders: [],
   discountRules: [],
   publicSettings: null,
   promoSettings: null,
+  analyticsSummary: { totalVisits: 0, uniqueVisitors: 0 },
+  recentAnalyticsDays: [],
+  selectedAnalyticsDate: getLocalDateKey(),
+  selectedDayStats: null,
+  selectedDayVisitors: [],
+  loadingVisitors: false,
   started: false,
 };
 
 let unsubs = [];
 
 function render() {
-  renderAdminTab(adminState.activeTab, adminState);
+  renderAdminTab(adminState.activeTab, adminState, {
+    onSelectAnalyticsDate: (dateKey) => loadAnalyticsForDate(dateKey),
+  });
+}
+
+async function loadAnalyticsForDate(dateKey = adminState.selectedAnalyticsDate) {
+  adminState.selectedAnalyticsDate = dateKey;
+  adminState.loadingVisitors = true;
+  render();
+
+  try {
+    const [summary, recentDays, dayData] = await Promise.all([
+      getAnalyticsSummary(),
+      getRecentAnalyticsDays(30),
+      getDayAnalytics(dateKey),
+    ]);
+    adminState.analyticsSummary = summary;
+    adminState.recentAnalyticsDays = recentDays;
+    adminState.selectedDayStats = dayData.dayStats;
+    adminState.selectedDayVisitors = dayData.visitors;
+  } catch (err) {
+    console.error("Analytics load error:", err);
+    showToast("Could not load visitor analytics.", "error");
+  } finally {
+    adminState.loadingVisitors = false;
+    render();
+  }
 }
 
 function startAdminSubscriptions() {
@@ -33,6 +73,10 @@ function startAdminSubscriptions() {
   adminState.started = true;
 
   unsubs.push(
+    subscribeCategories((list) => {
+      adminState.categories = list;
+      render();
+    }),
     subscribeProducts((list) => {
       adminState.products = list;
       render();
@@ -65,6 +109,8 @@ function startAdminSubscriptions() {
       },
     })
   );
+
+  loadAnalyticsForDate(adminState.selectedAnalyticsDate);
 }
 
 function stopAdminSubscriptions() {
@@ -135,7 +181,11 @@ function wireAdminUI() {
         .forEach((b) => b.classList.remove("active"));
       btn.classList.add("active");
       adminState.activeTab = btn.dataset.tab;
-      render();
+      if (adminState.activeTab === "visitors") {
+        loadAnalyticsForDate(adminState.selectedAnalyticsDate);
+      } else {
+        render();
+      }
     });
   });
 

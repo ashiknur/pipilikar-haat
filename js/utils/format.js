@@ -1,4 +1,4 @@
-import { BRAND } from "../config/brand.js";
+import { BRAND, DELIVERY_ZONES } from "../config/brand.js";
 import { normalizeBangladeshPhoneForWa } from "./sanitize.js";
 
 export function formatBDT(amount) {
@@ -26,6 +26,49 @@ export function formatDateTime(ts) {
     hour: "2-digit",
     minute: "2-digit",
   });
+}
+
+export function formatTimeOnly(ts) {
+  if (!ts) return "";
+  const date = typeof ts?.toDate === "function" ? ts.toDate() : new Date(ts);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleTimeString("en-GB", {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
+}
+
+export function getLocalDateKey(dateObj = new Date()) {
+  const y = dateObj.getFullYear();
+  const m = String(dateObj.getMonth() + 1).padStart(2, "0");
+  const d = String(dateObj.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+export function getZoneLabel(zone) {
+  return DELIVERY_ZONES[zone]?.label || (zone === "inside" ? `Inside ${BRAND.city}` : `Outside ${BRAND.city}`);
+}
+
+export function getProductPricing(product) {
+  const actualPrice = Number(product?.actualPrice || product?.price || 0);
+  const rawOffer = product?.offerPrice !== null && product?.offerPrice !== undefined && product?.offerPrice !== ""
+    ? Number(product.offerPrice)
+    : null;
+  const hasOffer = Number.isFinite(rawOffer) && rawOffer > 0 && rawOffer < actualPrice;
+  const sellingPrice = hasOffer ? rawOffer : actualPrice;
+  const discountPercent = hasOffer ? Math.round(((actualPrice - rawOffer) / actualPrice) * 100) : 0;
+  return { actualPrice, offerPrice: hasOffer ? rawOffer : null, sellingPrice, hasOffer, discountPercent };
+}
+
+export function getProductImages(product) {
+  if (Array.isArray(product?.images) && product.images.length > 0) {
+    return product.images.filter(Boolean);
+  }
+  if (product?.imageUrl) {
+    return [product.imageUrl];
+  }
+  return [];
 }
 
 export function buildWhatsAppUrl(phone, message = "") {

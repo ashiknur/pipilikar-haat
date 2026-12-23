@@ -6,11 +6,42 @@ import {
   serverTimestamp,
 } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js";
 import { db, isFirebaseConfigured, localStore } from "../config/firebase.js";
+import { getProductPricing } from "../utils/format.js";
 
 const cartListeners = new Set();
 let currentUser = null;
 let currentProfile = null;
 let cartItems = localStore.get("guest_cart", []);
+
+function getLineKey(productId, selectedGift) {
+  return `${productId}__${selectedGift?.id || "none"}`;
+}
+
+function normalizeCartItem(item) {
+  const selectedGift = item.selectedGift
+    ? {
+        id: String(item.selectedGift.id),
+        name: String(item.selectedGift.name),
+        extraPrice: Number(item.selectedGift.extraPrice || 0),
+      }
+    : null;
+  const unitPrice = Number(item.unitPrice ?? item.price ?? 0);
+  const price = unitPrice + (selectedGift ? selectedGift.extraPrice : 0);
+  return {
+    lineKey: item.lineKey || getLineKey(item.productId, selectedGift),
+    productId: item.productId,
+    nameBn: item.nameBn,
+    nameEn: item.nameEn,
+    weightLabel: item.weightLabel,
+    weightGrams: item.weightGrams || 0,
+    unitPrice,
+    selectedGift,
+    price,
+    qty: Math.max(1, Number(item.qty) || 1),
+  };
+}
+
+cartItems = (cartItems || []).map(normalizeCartItem);
 
 function notify() {
   const snapshot = cartItems.map((i) => ({ ...i }));
@@ -35,10 +66,6 @@ export function subscribeCart(callback) {
   return () => cartListeners.delete(callback);
 }
 
-/**
- * Syncs logged-in user's cart to Firestore `active_carts/{uid}` so the Admin
- * gets notified in real time when someone adds items and can follow up.
- */
 async function syncActiveCartToCloud(lastAddedItem = null) {
   if (!currentUser) {
     localStore.set("guest_cart", cartItems);
@@ -54,10 +81,13 @@ async function syncActiveCartToCloud(lastAddedItem = null) {
     userEmail: currentUser.email || "",
     userPhone: currentProfile?.phone || "",
     items: cartItems.map((i) => ({
+      lineKey: i.lineKey,
       productId: i.productId,
       nameBn: i.nameBn,
       nameEn: i.nameEn,
       weightLabel: i.weightLabel,
+      unitPrice: Number(i.unitPrice),
+      selectedGift: i.selectedGift || null,
       price: Number(i.price),
       qty: Number(i.qty),
     })),
@@ -103,35 +133,34 @@ export async function bindCartToUser(user, profile) {
   currentProfile = profile;
 
   if (!user) {
-    cartItems = localStore.get("guest_cart", []);
+    cartItems = (localStore.get("guest_cart", []) || []).map(normalizeCartItem);
     notify();
     return;
   }
 
-  const guestItems = localStore.get("guest_cart", []);
+  const guestItems = (localStore.get("guest_cart", []) || []).map(normalizeCartItem);
   let cloudItems = [];
 
   if (!isFirebaseConfigured || !db) {
-    cloudItems = localStore.get(`user_cart_${user.uid}`, []);
+    cloudItems = (localStore.get(`user_cart_${user.uid}`, []) || []).map(normalizeCartItem);
   } else {
     try {
       const snap = await getDoc(doc(db, "active_carts", user.uid));
       if (snap.exists() && Array.isArray(snap.data().items)) {
-        cloudItems = snap.data().items;
+        cloudItems = snap.data().items.map(normalizeCartItem);
       }
     } catch {
       cloudItems = [];
     }
   }
 
-  // Merge guest items with existing cloud cart
   const mergedMap = new Map();
   for (const item of [...cloudItems, ...guestItems]) {
-    const existing = mergedMap.get(item.productId);
+    const existing = mergedMap.get(item.lineKey);
     if (existing) {
       existing.qty += Number(item.qty) || 1;
     } else {
-      mergedMap.set(item.productId, { ...item });
+      mergedMap.set(item.lineKey, { ...item });
     }
   }
 
@@ -144,29 +173,44 @@ export async function bindCartToUser(user, profile) {
   }
 }
 
-export async function addToCart(product, qty = 1) {
+export async function addToCart(product, qty = 1, selectedGift = null) {
   const safeQty = Math.max(1, Math.min(99, Number(qty) || 1));
-  const existing = cartItems.find((i) => i.productId === product.id);
+  const { sellingPrice } = getProductPricing(product);
+  const cleanGift = selectedGift
+    ? {
+        id: String(selectedGift.id),
+        name: String(selectedGift.name),
+        extraPrice: Math.max(0, Number(selectedGift.extraPrice || 0)),
+      }
+    : null;
+  const lineKey = getLineKey(product.id, cleanGift);
+  const effectiveUnitPrice = sellingPrice + (cleanGift ? cleanGift.extraPrice : 0);
+
+  const existing = cartItems.find((i) => i.lineKey === lineKey);
   if (existing) {
     existing.qty = Math.min(product.stock || 99, existing.qty + safeQty);
-    existing.price = Number(product.price);
+    existing.unitPrice = sellingPrice;
+    existing.price = effectiveUnitPrice;
   } else {
     cartItems.push({
+      lineKey,
       productId: product.id,
       nameBn: product.nameBn,
       nameEn: product.nameEn,
       weightLabel: product.weightLabel,
       weightGrams: product.weightGrams,
-      price: Number(product.price),
+      unitPrice: sellingPrice,
+      selectedGift: cleanGift,
+      price: effectiveUnitPrice,
       qty: safeQty,
     });
   }
   notify();
-  await syncActiveCartToCloud(product);
+  await syncActiveCartToCloud({ ...product, price: effectiveUnitPrice });
 }
 
-export async function updateCartQty(productId, delta) {
-  const idx = cartItems.findIndex((i) => i.productId === productId);
+export async function updateCartQty(lineKey, delta) {
+  const idx = cartItems.findIndex((i) => i.lineKey === lineKey);
   if (idx === -1) return;
   const nextQty = cartItems[idx].qty + delta;
   if (nextQty <= 0) {
@@ -178,8 +222,8 @@ export async function updateCartQty(productId, delta) {
   await syncActiveCartToCloud(null);
 }
 
-export async function removeFromCart(productId) {
-  cartItems = cartItems.filter((i) => i.productId !== productId);
+export async function removeFromCart(lineKey) {
+  cartItems = cartItems.filter((i) => i.lineKey !== lineKey);
   notify();
   await syncActiveCartToCloud(null);
 }

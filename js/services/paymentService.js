@@ -1,20 +1,13 @@
 import { BRAND } from "../config/brand.js";
-import { buildWhatsAppUrl, formatBDT } from "../utils/format.js";
+import { buildWhatsAppUrl, formatBDT, getZoneLabel } from "../utils/format.js";
 
-/**
- * Modular Payment Gateway Registry
- *
- * Adding a new gateway (bKash, SSLCommerz, Nagad, AmarPay) later only requires
- * enabling it in Admin Settings and pointing `paymentWorkerUrl` to your
- * deployed Cloudflare Worker (see cloudflare-worker/payment-worker.js).
- */
 export const PaymentGatewayRegistry = {
   cod: {
     id: "cod",
-    label: "Cash on Delivery",
-    description: "Pay in cash when your order arrives at your doorstep.",
+    label: "Cash on Delivery / Pay at Pickup",
+    description: "Pay in cash upon delivery or at MBSTU Campus Pickup.",
     async process(order) {
-      return { status: "confirmed_cod", redirectUrl: null, orderId: order.id };
+      return { status: "confirmed_cod", redirectUrl: null, orderId: order.orderId || order.id };
     },
   },
 
@@ -25,23 +18,26 @@ export const PaymentGatewayRegistry = {
     async process(order) {
       const lines = [
         `Assalamu Alaikum! New order for ${BRAND.nameEn}:`,
-        `Order ID: ${order.id}`,
-        ...order.items.map(
-          (i) => `- ${i.nameBn} (${i.weightLabel}) x ${i.qty} = ${formatBDT(i.price * i.qty)}`
-        ),
+        `Order ID: ${order.orderId || order.id}`,
+        ...order.items.map((i) => {
+          const giftText = i.selectedGift
+            ? ` + Gift: ${i.selectedGift.name} (+${formatBDT(i.selectedGift.extraPrice)})`
+            : "";
+          return `- ${i.nameBn} (${i.weightLabel})${giftText} x ${i.qty} = ${formatBDT(i.price * i.qty)}`;
+        }),
         order.discount ? `Discount: -${formatBDT(order.discount.amount)}` : null,
         order.giftItem ? `Complimentary Gift: ${order.giftItem.nameBn} (${order.giftItem.weightLabel})` : null,
-        `Delivery: ${formatBDT(order.deliveryFee)}`,
+        `Delivery Option: ${order.shipping.zoneLabel || getZoneLabel(order.shipping.zone)} (${order.deliveryFee === 0 ? "Free" : formatBDT(order.deliveryFee)})`,
         `Total: ${formatBDT(order.total)}`,
         `Name: ${order.shipping.name}`,
         `Phone: ${order.shipping.phone}`,
-        `Address: ${order.shipping.address}`,
+        `Address / Pickup Point: ${order.shipping.address}`,
       ].filter(Boolean);
 
       return {
         status: "whatsapp_redirect",
         redirectUrl: buildWhatsAppUrl(BRAND.whatsappNumber, lines.join("\n")),
-        orderId: order.id,
+        orderId: order.orderId || order.id,
       };
     },
   },
@@ -60,13 +56,13 @@ export const PaymentGatewayRegistry = {
           "Content-Type": "application/json",
           ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
         },
-        body: JSON.stringify({ orderId: order.id }),
+        body: JSON.stringify({ orderId: order.orderId || order.id }),
       });
       const data = await res.json();
       if (!res.ok || !data.bkashURL) {
         throw new Error(data.error || "Failed to initiate bKash payment.");
       }
-      return { status: "redirect", redirectUrl: data.bkashURL, orderId: order.id };
+      return { status: "redirect", redirectUrl: data.bkashURL, orderId: order.orderId || order.id };
     },
   },
 
@@ -84,13 +80,13 @@ export const PaymentGatewayRegistry = {
           "Content-Type": "application/json",
           ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
         },
-        body: JSON.stringify({ orderId: order.id }),
+        body: JSON.stringify({ orderId: order.orderId || order.id }),
       });
       const data = await res.json();
       if (!res.ok || !data.GatewayPageURL) {
         throw new Error(data.error || "Failed to initiate SSLCommerz checkout.");
       }
-      return { status: "redirect", redirectUrl: data.GatewayPageURL, orderId: order.id };
+      return { status: "redirect", redirectUrl: data.GatewayPageURL, orderId: order.orderId || order.id };
     },
   },
 };

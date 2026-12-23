@@ -4,13 +4,13 @@ import {
   getDocs,
   query,
   where,
-  orderBy,
   onSnapshot,
   runTransaction,
   updateDoc,
   serverTimestamp,
 } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js";
 import { db, isFirebaseConfigured, localStore } from "../config/firebase.js";
+import { getZoneLabel } from "../utils/format.js";
 
 function generateOrderId() {
   const now = new Date();
@@ -33,12 +33,17 @@ export async function placeOrder({
   }
 
   const orderId = generateOrderId();
+  const validZones = ["campus_pickup", "inside", "outside"];
+  const zone = validZones.includes(shipping.zone) ? shipping.zone : "outside";
+  const finalDeliveryFee = zone === "campus_pickup" ? 0 : Math.max(0, Number(deliveryFee) || 0);
+
   const subtotal = items.reduce((s, i) => s + Number(i.price) * Number(i.qty), 0);
   const discountAmount = discount ? Math.min(subtotal, Math.round(Number(discount.amount) || 0)) : 0;
-  const total = Math.max(0, subtotal - discountAmount + (Number(deliveryFee) || 0));
+  const total = Math.max(0, subtotal - discountAmount + finalDeliveryFee);
 
   const baseOrder = {
     id: orderId,
+    orderId, // Explicitly persisted in Firestore document alongside document ID
     uid: user?.uid || "guest",
     userEmail: user?.email || "",
     items: items.map((i) => ({
@@ -46,6 +51,14 @@ export async function placeOrder({
       nameBn: i.nameBn,
       nameEn: i.nameEn,
       weightLabel: i.weightLabel,
+      unitPrice: Number(i.unitPrice ?? i.price),
+      selectedGift: i.selectedGift
+        ? {
+            id: String(i.selectedGift.id),
+            name: String(i.selectedGift.name),
+            extraPrice: Number(i.selectedGift.extraPrice || 0),
+          }
+        : null,
       price: Number(i.price),
       qty: Number(i.qty),
     })),
@@ -53,7 +66,8 @@ export async function placeOrder({
       name: String(shipping.name || "").trim().slice(0, 80),
       phone: String(shipping.phone || "").trim().slice(0, 20),
       address: String(shipping.address || "").trim().slice(0, 300),
-      zone: shipping.zone === "inside" ? "inside" : "outside",
+      zone,
+      zoneLabel: getZoneLabel(zone),
       note: String(shipping.note || "").trim().slice(0, 250),
     },
     subtotal,
@@ -65,7 +79,7 @@ export async function placeOrder({
         }
       : null,
     giftItem: null,
-    deliveryFee: Number(deliveryFee) || 0,
+    deliveryFee: finalDeliveryFee,
     total,
     paymentMethod,
     paymentStatus: paymentMethod === "cod" || paymentMethod === "whatsapp" ? "unpaid" : "pending_gateway",
@@ -84,6 +98,7 @@ export async function placeOrder({
       profile.orderCount = (profile.orderCount || 0) + 1;
       profile.phone = baseOrder.shipping.phone;
       profile.address = baseOrder.shipping.address;
+      profile.defaultZone = zone;
       localStore.set(`user_profile_${user.uid}`, profile);
 
       const allCarts = localStore.get("active_carts", {});
@@ -112,7 +127,6 @@ export async function placeOrder({
       const giftAllowed =
         promoSnap.exists() && Boolean(promoSnap.data()?.firstOrderGift?.enabled);
 
-      // Atomic check: only grant gift on true first order AND when admin allows it
       if (currentCount === 0 && giftAllowed && giftItem) {
         appliedGift = {
           productId: giftItem.productId,
@@ -130,13 +144,14 @@ export async function placeOrder({
           displayName: baseOrder.shipping.name || user.displayName || "Customer",
           phone: baseOrder.shipping.phone,
           address: baseOrder.shipping.address,
+          defaultZone: zone,
           orderCount: currentCount + 1,
+          lastOrderId: orderId,
           updatedAt: serverTimestamp(),
         },
         { merge: true }
       );
 
-      // Clear active cart so admin sees customer converted
       tx.delete(doc(db, "active_carts", user.uid));
     }
 
@@ -152,29 +167,77 @@ export async function placeOrder({
   return finalOrder;
 }
 
+/**
+ * Fetches user orders WITHOUT requiring a composite Firestore index
+ * (sorts descending by createdAtMs client-side so it never fails with FAILED_PRECONDITION).
+ */
 export async function getUserOrders(uid) {
   if (!uid) return [];
   if (!isFirebaseConfigured || !db) {
-    return localStore.get("orders", []).filter((o) => o.uid === uid);
+    return localStore
+      .get("orders", [])
+      .filter((o) => o.uid === uid)
+      .sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
   }
-  const q = query(
-    collection(db, "orders"),
-    where("uid", "==", uid),
-    orderBy("createdAtMs", "desc")
-  );
+  const q = query(collection(db, "orders"), where("uid", "==", uid));
   const snap = await getDocs(q);
-  return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  return snap.docs
+    .map((d) => ({ id: d.id, orderId: d.data().orderId || d.id, ...d.data() }))
+    .sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
+}
+
+/**
+ * Live listener for user's own orders on orders.html — updates status in real time
+ * with zero composite index requirement.
+ */
+export function subscribeUserOrders(uid, callback, onError) {
+  if (!uid) {
+    callback([]);
+    return () => {};
+  }
+  if (!isFirebaseConfigured || !db) {
+    const list = localStore
+      .get("orders", [])
+      .filter((o) => o.uid === uid)
+      .sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
+    callback(list);
+    return () => {};
+  }
+
+  const q = query(collection(db, "orders"), where("uid", "==", uid));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((d) => ({ id: d.id, orderId: d.data().orderId || d.id, ...d.data() }))
+        .sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
+      callback(list);
+    },
+    (err) => {
+      console.error("User orders listener error:", err);
+      if (onError) onError(err);
+      else callback([]);
+    }
+  );
 }
 
 export function subscribeAllOrders(callback) {
   if (!isFirebaseConfigured || !db) {
-    callback(localStore.get("orders", []));
+    const list = localStore
+      .get("orders", [])
+      .sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
+    callback(list);
     return () => {};
   }
-  const q = query(collection(db, "orders"), orderBy("createdAtMs", "desc"));
+
   return onSnapshot(
-    q,
-    (snap) => callback(snap.docs.map((d) => ({ id: d.id, ...d.data() }))),
+    collection(db, "orders"),
+    (snap) => {
+      const list = snap.docs
+        .map((d) => ({ id: d.id, orderId: d.data().orderId || d.id, ...d.data() }))
+        .sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
+      callback(list);
+    },
     (err) => {
       console.error("Orders listener error:", err);
       callback([]);

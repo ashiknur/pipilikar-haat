@@ -282,3 +282,148 @@
     padding: 1.15rem;
   }
 }
+
+
+/* Admin Multi-Image Uploader & Reorder Preview */
+.upload-dropzone {
+  border: 2px dashed var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: 1rem;
+  text-align: center;
+  background: var(--brand-cream);
+  margin-bottom: 0.75rem;
+}
+
+.admin-img-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(125px, 1fr));
+  gap: 0.75rem;
+  margin-top: 0.75rem;
+  margin-bottom: 1rem;
+}
+
+.admin-img-tile {
+  border: 1.5px solid var(--border-light);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: var(--surface-white);
+  display: flex;
+  flex-direction: column;
+}
+
+.admin-img-tile.primary {
+  border-color: var(--brand-gold-500);
+  box-shadow: 0 0 0 2px rgba(201, 151, 56, 0.2);
+}
+
+.admin-img-thumb {
+  aspect-ratio: 4 / 3;
+  position: relative;
+  background: var(--surface-muted);
+  cursor: pointer;
+}
+
+.admin-img-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.admin-img-badge {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  background: var(--brand-gold-500);
+  color: #fff;
+  font-size: 0.65rem;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 99px;
+}
+
+.admin-img-actions {
+  display: flex;
+  justify-content: space-between;
+  padding: 0.3rem;
+  gap: 0.2rem;
+  background: var(--surface-muted);
+}
+
+.admin-img-actions button {
+  flex: 1;
+  font-size: 0.74rem;
+  font-weight: 700;
+  padding: 0.22rem 0.25rem;
+  border-radius: 4px;
+  background: var(--surface-white);
+  border: 1px solid var(--border-light);
+}
+
+.admin-img-actions button:hover {
+  border-color: var(--brand-green-800);
+}
+
+/* Admin Gift Add-on Builder */
+.gift-builder-row {
+  display: grid;
+  grid-template-columns: 1fr 130px auto;
+  gap: 0.5rem;
+  align-items: center;
+  margin-bottom: 0.5rem;
+}
+
+/* Admin Category Manager */
+.category-pill-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+
+.category-pill-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.35rem 0.7rem;
+  border-radius: var(--radius-full);
+  background: var(--brand-green-50);
+  border: 1px solid var(--border-strong);
+  font-size: 0.84rem;
+  font-weight: 600;
+}
+
+.category-pill-item button {
+  color: var(--danger-600);
+  font-weight: 800;
+  font-size: 0.9rem;
+  line-height: 1;
+}
+
+/* Visitor Activity Timeline */
+.activity-timeline {
+  background: var(--brand-cream);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-sm);
+  padding: 0.75rem 1rem;
+  margin-top: 0.5rem;
+}
+
+.activity-item {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.35rem 0;
+  border-bottom: 1px dashed var(--border-light);
+  font-size: 0.82rem;
+}
+
+.activity-item:last-child {
+  border-bottom: none;
+}
+
+.day-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-top: 0.75rem;
+}

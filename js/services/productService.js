@@ -10,15 +10,50 @@ import {
 import { db, isFirebaseConfigured, localStore } from "../config/firebase.js";
 import { DEFAULT_PRODUCTS } from "../config/brand.js";
 import { formatWeight } from "../utils/format.js";
-import { clampNumber, sanitizeUrl } from "../utils/sanitize.js";
+import { clampNumber, sanitizeImageUrl } from "../utils/sanitize.js";
 
 const localListeners = new Set();
 
+function normalizeProduct(p) {
+  const actualPrice = Number(p.actualPrice || p.price || 0);
+  const rawOffer = p.offerPrice !== null && p.offerPrice !== undefined && p.offerPrice !== ""
+    ? Number(p.offerPrice)
+    : null;
+  const offerPrice = Number.isFinite(rawOffer) && rawOffer > 0 && rawOffer < actualPrice ? rawOffer : null;
+  const effectivePrice = offerPrice ?? actualPrice;
+
+  const images = Array.isArray(p.images) && p.images.length > 0
+    ? p.images.map(sanitizeImageUrl).filter(Boolean)
+    : sanitizeImageUrl(p.imageUrl)
+      ? [sanitizeImageUrl(p.imageUrl)]
+      : [];
+
+  const giftOptions = Array.isArray(p.giftOptions)
+    ? p.giftOptions
+        .filter((g) => g && String(g.name || "").trim())
+        .map((g, idx) => ({
+          id: String(g.id || `gift-${idx + 1}`).trim(),
+          name: String(g.name).trim().slice(0, 100),
+          extraPrice: clampNumber(g.extraPrice, 0, 100000, 0),
+        }))
+    : [];
+
+  return {
+    ...p,
+    actualPrice,
+    offerPrice,
+    price: effectivePrice,
+    images,
+    imageUrl: images[0] || "",
+    giftOptions,
+  };
+}
+
 function getLocalProducts() {
   const saved = localStore.get("products", null);
-  if (Array.isArray(saved) && saved.length > 0) return saved;
+  if (Array.isArray(saved) && saved.length > 0) return saved.map(normalizeProduct);
   localStore.set("products", DEFAULT_PRODUCTS);
-  return DEFAULT_PRODUCTS;
+  return DEFAULT_PRODUCTS.map(normalizeProduct);
 }
 
 function notifyLocal() {
@@ -37,21 +72,50 @@ export function subscribeProducts(callback) {
     collection(db, "products"),
     (snapshot) => {
       if (snapshot.empty) {
-        callback(DEFAULT_PRODUCTS);
+        callback(DEFAULT_PRODUCTS.map(normalizeProduct));
         return;
       }
-      const list = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
+      const list = snapshot.docs.map((d) => normalizeProduct({ id: d.id, ...d.data() }));
       callback(list);
     },
     (err) => {
       console.error("Product listener error:", err);
-      callback(DEFAULT_PRODUCTS);
+      callback(DEFAULT_PRODUCTS.map(normalizeProduct));
     }
   );
 }
 
 export async function saveProduct(raw) {
   const weightGrams = clampNumber(raw.weightGrams, 1, 100000, 100);
+  const actualPrice = clampNumber(raw.actualPrice ?? raw.price, 1, 1000000, 100);
+  const parsedOffer =
+    raw.offerPrice !== "" && raw.offerPrice !== null && raw.offerPrice !== undefined
+      ? clampNumber(raw.offerPrice, 0, 1000000, 0)
+      : null;
+
+  if (parsedOffer !== null && parsedOffer > 0 && parsedOffer >= actualPrice) {
+    throw new Error("Offer price must be lower than the actual price.");
+  }
+
+  const offerPrice = parsedOffer && parsedOffer > 0 && parsedOffer < actualPrice ? parsedOffer : null;
+  const effectivePrice = offerPrice ?? actualPrice;
+
+  const cleanImages = (Array.isArray(raw.images) ? raw.images : [raw.imageUrl])
+    .map(sanitizeImageUrl)
+    .filter(Boolean)
+    .slice(0, 8);
+
+  const cleanGifts = (Array.isArray(raw.giftOptions) ? raw.giftOptions : [])
+    .filter((g) => g && String(g.name || "").trim())
+    .slice(0, 15)
+    .map((g, idx) => ({
+      id:
+        (g.id && String(g.id).trim()) ||
+        `gift-${Date.now().toString(36)}-${idx}`,
+      name: String(g.name).trim().slice(0, 100),
+      extraPrice: clampNumber(g.extraPrice, 0, 100000, 0),
+    }));
+
   const id =
     (raw.id && String(raw.id).trim()) ||
     `${String(raw.nameEn || raw.nameBn || "item")
@@ -66,9 +130,13 @@ export async function saveProduct(raw) {
     category: String(raw.category || "Other").trim().slice(0, 40),
     weightGrams,
     weightLabel: String(raw.weightLabel || "").trim() || formatWeight(weightGrams),
-    price: clampNumber(raw.price, 1, 1000000, 100),
+    actualPrice,
+    offerPrice,
+    price: effectivePrice,
     stock: clampNumber(raw.stock, 0, 100000, 0),
-    imageUrl: sanitizeUrl(raw.imageUrl || ""),
+    images: cleanImages,
+    imageUrl: cleanImages[0] || "",
+    giftOptions: cleanGifts,
     description: String(raw.description || "").trim().slice(0, 1000),
     active: raw.active !== false,
   };

@@ -1,4 +1,4 @@
-import { BRAND } from "../config/brand.js";
+import { BRAND, DELIVERY_ZONES } from "../config/brand.js";
 import { escapeHtml } from "../utils/sanitize.js";
 import { buildWhatsAppUrl, formatBDT } from "../utils/format.js";
 import { getCartSubtotal, updateCartQty, removeFromCart, clearCart } from "../services/cartService.js";
@@ -6,6 +6,7 @@ import { evaluateUserDiscount } from "../services/discountService.js";
 import { evaluateFirstOrderGift } from "../services/giftService.js";
 import { getEnabledPaymentMethods, PaymentGatewayRegistry } from "../services/paymentService.js";
 import { placeOrder } from "../services/orderService.js";
+import { logVisitorActivity } from "../services/analyticsService.js";
 import { showToast } from "./toast.js";
 
 export function renderCartDrawer(state, { onOpenCheckout }) {
@@ -30,9 +31,7 @@ export function renderCartDrawer(state, { onOpenCheckout }) {
   }
 
   const subtotal = getCartSubtotal(items);
-  // Silent evaluation: only shown if logged-in verified user actually matches an active rule
   const discount = evaluateUserDiscount(state.user, subtotal, state.discountRules);
-  // Silent evaluation: only shown if admin enabled first-order gift AND this is user's 1st order
   const gift = evaluateFirstOrderGift(state.user, state.profile, state.promoSettings, state.products);
   const netSubtotal = Math.max(0, subtotal - (discount?.amount || 0));
 
@@ -42,16 +41,21 @@ export function renderCartDrawer(state, { onOpenCheckout }) {
       <div class="cart-item">
         <div class="cart-item-info">
           <div class="cart-item-title">${escapeHtml(item.nameBn)}</div>
-          <div class="cart-item-meta">${escapeHtml(item.weightLabel)} &bull; ${formatBDT(item.price)} each</div>
+          <div class="cart-item-meta">${escapeHtml(item.weightLabel)} &bull; ${formatBDT(item.unitPrice ?? item.price)} each</div>
+          ${
+            item.selectedGift
+              ? `<div class="cart-item-gift">🎁 Gift: ${escapeHtml(item.selectedGift.name)} (+${formatBDT(item.selectedGift.extraPrice)})</div>`
+              : ""
+          }
           <div class="qty-control">
-            <button type="button" data-qty-dec="${escapeHtml(item.productId)}" aria-label="Decrease quantity">&minus;</button>
+            <button type="button" data-qty-dec="${escapeHtml(item.lineKey)}" aria-label="Decrease quantity">&minus;</button>
             <span>${item.qty}</span>
-            <button type="button" data-qty-inc="${escapeHtml(item.productId)}" aria-label="Increase quantity">+</button>
+            <button type="button" data-qty-inc="${escapeHtml(item.lineKey)}" aria-label="Increase quantity">+</button>
           </div>
         </div>
         <div style="text-align:right; display:flex; flex-direction:column; justify-content:space-between; align-items:flex-end;">
           <strong>${formatBDT(item.price * item.qty)}</strong>
-          <button type="button" data-remove-item="${escapeHtml(item.productId)}" style="font-size:0.78rem; color:var(--danger-600); font-weight:600;">Remove</button>
+          <button type="button" data-remove-item="${escapeHtml(item.lineKey)}" style="font-size:0.78rem; color:var(--danger-600); font-weight:600;">Remove</button>
         </div>
       </div>`
     )
@@ -59,7 +63,10 @@ export function renderCartDrawer(state, { onOpenCheckout }) {
 
   const waCartLines = [
     `Assalamu Alaikum! I have these items in my ${BRAND.nameEn} cart and want to ask before ordering:`,
-    ...items.map((i) => `- ${i.nameBn} (${i.weightLabel}) x ${i.qty} = ${formatBDT(i.price * i.qty)}`),
+    ...items.map((i) => {
+      const g = i.selectedGift ? ` + Gift: ${i.selectedGift.name} (+${formatBDT(i.selectedGift.extraPrice)})` : "";
+      return `- ${i.nameBn} (${i.weightLabel})${g} x ${i.qty} = ${formatBDT(i.price * i.qty)}`;
+    }),
     `Subtotal: ${formatBDT(netSubtotal)}`,
   ];
 
@@ -114,19 +121,34 @@ export function openCheckoutModal(state, { onOrderCompleted }) {
   const items = state.cart || [];
   if (items.length === 0) return;
 
+  logVisitorActivity("Opened Checkout");
+
   const subtotal = getCartSubtotal(items);
   const discount = evaluateUserDiscount(state.user, subtotal, state.discountRules);
   const gift = evaluateFirstOrderGift(state.user, state.profile, state.promoSettings, state.products);
   const paymentMethods = getEnabledPaymentMethods(state.publicSettings);
   const feeInside = Number(state.publicSettings?.deliveryFeeInside ?? 60);
   const feeOutside = Number(state.publicSettings?.deliveryFeeOutside ?? 120);
+  const campusPickupEnabled = state.publicSettings?.campusPickupEnabled !== false;
 
-  let selectedZone = "inside";
+  let selectedZone =
+    state.profile?.defaultZone &&
+    (state.profile.defaultZone !== "campus_pickup" || campusPickupEnabled)
+      ? state.profile.defaultZone
+      : campusPickupEnabled
+        ? "campus_pickup"
+        : "inside";
+
+  const getFeeForZone = (zone) => {
+    if (zone === "campus_pickup") return 0;
+    if (zone === "inside") return feeInside;
+    return feeOutside;
+  };
+
   const computeTotal = () =>
-    Math.max(
-      0,
-      subtotal - (discount?.amount || 0) + (selectedZone === "inside" ? feeInside : feeOutside)
-    );
+    Math.max(0, subtotal - (discount?.amount || 0) + getFeeForZone(selectedZone));
+
+  const zoneMeta = DELIVERY_ZONES[selectedZone] || DELIVERY_ZONES.inside;
 
   body.innerHTML = `
     <form id="checkoutForm">
@@ -142,21 +164,26 @@ export function openCheckoutModal(state, { onOrderCompleted }) {
       </div>
 
       <div class="form-group">
-        <label for="shipZone">Delivery Area *</label>
+        <label for="shipZone">Delivery Option *</label>
         <select id="shipZone" class="select">
-          <option value="inside">Inside ${escapeHtml(BRAND.city)} (${formatBDT(feeInside)})</option>
-          <option value="outside">Outside ${escapeHtml(BRAND.city)} — Nationwide (${formatBDT(feeOutside)})</option>
+          ${
+            campusPickupEnabled
+              ? `<option value="campus_pickup" ${selectedZone === "campus_pickup" ? "selected" : ""}>MBSTU Campus Pickup (Free — ${formatBDT(0)})</option>`
+              : ""
+          }
+          <option value="inside" ${selectedZone === "inside" ? "selected" : ""}>Inside ${escapeHtml(BRAND.city)} (${formatBDT(feeInside)})</option>
+          <option value="outside" ${selectedZone === "outside" ? "selected" : ""}>Outside ${escapeHtml(BRAND.city)} — Nationwide (${formatBDT(feeOutside)})</option>
         </select>
       </div>
 
       <div class="form-group">
-        <label for="shipAddress">Full Delivery Address *</label>
-        <textarea id="shipAddress" class="textarea" required maxlength="300" placeholder="House, road, area, district">${escapeHtml(state.profile?.address || "")}</textarea>
+        <label id="shipAddressLabel" for="shipAddress">${escapeHtml(zoneMeta.addressLabel)}</label>
+        <textarea id="shipAddress" class="textarea" required maxlength="300" placeholder="${escapeHtml(zoneMeta.addressPlaceholder)}">${escapeHtml(state.profile?.address || "")}</textarea>
       </div>
 
       <div class="form-group">
         <label for="shipNote">Delivery Note (Optional)</label>
-        <input id="shipNote" class="input" type="text" maxlength="200" placeholder="Any instruction for delivery" />
+        <input id="shipNote" class="input" type="text" maxlength="200" placeholder="Any instruction for delivery or pickup time" />
       </div>
 
       <div class="form-group">
@@ -189,7 +216,7 @@ export function openCheckoutModal(state, { onOrderCompleted }) {
             ? `<div class="summary-row savings"><span>${escapeHtml(discount.label)}</span><span>-${formatBDT(discount.amount)}</span></div>`
             : ""
         }
-        <div class="summary-row"><span>Delivery Charge</span><span id="checkoutDeliveryFee">${formatBDT(feeInside)}</span></div>
+        <div class="summary-row"><span>Delivery Charge</span><span id="checkoutDeliveryFee">${getFeeForZone(selectedZone) === 0 ? "Free (৳0)" : formatBDT(getFeeForZone(selectedZone))}</span></div>
         <div class="summary-row total"><span>Total Payable</span><span id="checkoutGrandTotal">${formatBDT(computeTotal())}</span></div>
       </div>
 
@@ -199,10 +226,16 @@ export function openCheckoutModal(state, { onOrderCompleted }) {
   backdrop.classList.remove("hidden");
 
   const zoneSelect = document.getElementById("shipZone");
+  const addrLabel = document.getElementById("shipAddressLabel");
+  const addrInput = document.getElementById("shipAddress");
+
   zoneSelect?.addEventListener("change", (e) => {
     selectedZone = e.target.value;
-    const fee = selectedZone === "inside" ? feeInside : feeOutside;
-    document.getElementById("checkoutDeliveryFee").textContent = formatBDT(fee);
+    const fee = getFeeForZone(selectedZone);
+    const meta = DELIVERY_ZONES[selectedZone] || DELIVERY_ZONES.outside;
+    if (addrLabel) addrLabel.textContent = meta.addressLabel;
+    if (addrInput) addrInput.placeholder = meta.addressPlaceholder;
+    document.getElementById("checkoutDeliveryFee").textContent = fee === 0 ? "Free (৳0)" : formatBDT(fee);
     document.getElementById("checkoutGrandTotal").textContent = formatBDT(computeTotal());
   });
 
@@ -215,7 +248,7 @@ export function openCheckoutModal(state, { onOrderCompleted }) {
     try {
       const paymentMethod =
         document.querySelector('input[name="paymentMethod"]:checked')?.value || "cod";
-      const deliveryFee = selectedZone === "inside" ? feeInside : feeOutside;
+      const deliveryFee = getFeeForZone(selectedZone);
 
       const shipping = {
         name: document.getElementById("shipName").value,
@@ -235,6 +268,8 @@ export function openCheckoutModal(state, { onOrderCompleted }) {
         deliveryFee,
       });
 
+      logVisitorActivity(`Placed Order: ${order.orderId || order.id}`);
+
       const gateway = PaymentGatewayRegistry[paymentMethod] || PaymentGatewayRegistry.cod;
       const idToken =
         state.user && typeof state.user.getIdToken === "function"
@@ -253,8 +288,8 @@ export function openCheckoutModal(state, { onOrderCompleted }) {
         <div style="text-align:center; padding:1rem 0;">
           <div style="font-size:2.8rem; margin-bottom:0.5rem;">✅</div>
           <h3 style="color:var(--brand-green-900); margin-bottom:0.35rem;">Order Placed Successfully!</h3>
-          <p style="font-size:0.9rem; color:var(--text-secondary); margin-bottom:1rem;">
-            Order ID: <strong>${escapeHtml(order.id)}</strong> &bull; Total: <strong>${formatBDT(order.total)}</strong>
+          <p style="font-size:0.92rem; color:var(--text-secondary); margin-bottom:1rem;">
+            Order ID: <strong>${escapeHtml(order.orderId || order.id)}</strong> &bull; Total: <strong>${formatBDT(order.total)}</strong>
           </p>
           ${
             order.giftItem
@@ -269,6 +304,11 @@ export function openCheckoutModal(state, { onOrderCompleted }) {
                 ? `<a href="${escapeHtml(paymentResult.redirectUrl)}" target="_blank" rel="noopener noreferrer" class="btn ${paymentMethod === "whatsapp" ? "btn-whatsapp" : "btn-gold"} btn-block">
                      ${paymentMethod === "whatsapp" ? "💬 Open WhatsApp to Send Order" : "Proceed to Online Payment"}
                    </a>`
+                : ""
+            }
+            ${
+              state.user
+                ? `<a href="./orders.html" class="btn btn-outline btn-block">📦 View My Orders</a>`
                 : ""
             }
             <button id="doneCheckoutBtn" type="button" class="btn btn-primary btn-block">Continue Shopping</button>

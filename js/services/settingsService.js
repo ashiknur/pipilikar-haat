@@ -35,10 +35,6 @@ export function subscribePublicSettings(callback) {
   );
 }
 
-/**
- * Private promotion settings (e.g., First-Order Gift toggle & gift product).
- * Only subscribed for signed-in users/admins so unauthenticated visitors never see it.
- */
 export function subscribePromoSettings(callback, isSignedIn = false) {
   if (!isFirebaseConfigured || !db) {
     promoListeners.add(callback);
@@ -68,6 +64,7 @@ export async function savePublicSettings(raw) {
     },
     deliveryFeeInside: clampNumber(raw.deliveryFeeInside, 0, 2000, 60),
     deliveryFeeOutside: clampNumber(raw.deliveryFeeOutside, 0, 2000, 120),
+    campusPickupEnabled: raw.campusPickupEnabled !== false,
     paymentWorkerUrl: sanitizeUrl(raw.paymentWorkerUrl || ""),
     paymentMethods: {
       cod: raw.paymentMethods?.cod !== false,
