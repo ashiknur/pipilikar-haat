@@ -665,7 +665,7 @@ export function openIndividualMessageModal(order, presetId = null) {
 
   bodyEl.innerHTML = `
     <div style="margin-bottom:0.85rem; padding:0.75rem; border-radius:var(--radius-sm); background:var(--brand-cream); border:1px solid var(--border-light); font-size:0.86rem;">
-      <strong>${escapeHtml(name)}</strong> &bull; ${escapeHtml(phone || "No phone")} ${email ? `&bull; <span style="color:#1d5bbf;">${escapeHtml(email)}</span>` : "&bull; <span style="color:var(--text-muted);">No email saved</span>"}
+      <strong>${escapeHtml(name)}</strong> &bull; ${escapeHtml(phone || "No phone")} ${email ? `&bull; <span style="color:#1d5bbf;">${escapeHtml(email)}</span>` : `&bull; <span style="color:var(--text-muted);">No email saved</span>`}
       <div style="color:var(--text-muted); margin-top:0.2rem;">
         Order: <strong>${escapeHtml(orderId)}</strong> &bull; Total: <strong>${formatBDT(order.total)}</strong> &bull; Status: <span class="status-pill status-${escapeHtml(order.status || "pending")}">${escapeHtml(order.status || "pending")}</span>
       </div>
