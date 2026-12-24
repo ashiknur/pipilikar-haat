@@ -1,6 +1,6 @@
-import { BRAND, DELIVERY_ZONES } from "../config/brand.js";
-import { escapeHtml } from "../utils/sanitize.js";
-import { buildWhatsAppUrl, formatBDT } from "../utils/format.js";
+import { BRAND, CATEGORY_EMOJI, DELIVERY_ZONES } from "../config/brand.js";
+import { escapeHtml, sanitizeImageUrl } from "../utils/sanitize.js";
+import { buildWhatsAppUrl, formatBDT, getProductImages, getProductPricing } from "../utils/format.js";
 import { getCartSubtotal, updateCartQty, removeFromCart, clearCart } from "../services/cartService.js";
 import { evaluateUserDiscount } from "../services/discountService.js";
 import { evaluateFirstOrderGift } from "../services/giftService.js";
@@ -333,5 +333,189 @@ export function openCheckoutModal(state, { onOrderCompleted }) {
       submitBtn.disabled = false;
       submitBtn.textContent = "Confirm Order";
     }
+  });
+}
+
+
+export function openAddedToCartModal(
+  product,
+  qty,
+  selectedGift,
+  state,
+  { onGoToCart, onProceedCheckout, onContinueShopping }
+) {
+  const backdrop = document.getElementById("addedToCartModalBackdrop");
+  const body = document.getElementById("addedToCartModalBody");
+  if (!backdrop || !body) return;
+
+  const items = state.cart || [];
+  const totalCount = items.reduce((s, i) => s + Number(i.qty), 0);
+  const subtotal = getCartSubtotal(items);
+  const { sellingPrice } = getProductPricing(product);
+  const lineUnitPrice = sellingPrice + (selectedGift ? Number(selectedGift.extraPrice || 0) : 0);
+  const thumb = sanitizeImageUrl(getProductImages(product)[0] || "");
+  const catObj = (state.categories || []).find(
+    (c) => c.name?.toLowerCase() === String(product.category || "").toLowerCase()
+  );
+  const emoji = catObj?.emoji || CATEGORY_EMOJI[product.category] || "🌿";
+
+  body.innerHTML = `
+    <div class="added-cart-preview">
+      <div class="added-cart-thumb">
+        ${
+          thumb
+            ? `<img src="${escapeHtml(thumb)}" alt="${escapeHtml(product.nameEn || product.nameBn)}" />`
+            : `<span aria-hidden="true">${escapeHtml(emoji)}</span>`
+        }
+      </div>
+      <div style="flex:1; min-width:0;">
+        <div style="font-family:var(--font-bn); font-weight:700; font-size:1rem; color:var(--text-primary);">
+          ${escapeHtml(product.nameBn || product.nameEn)}
+        </div>
+        <div style="font-size:0.82rem; color:var(--text-muted);">
+          ${escapeHtml(product.weightLabel || "")} &bull; Qty: ${Number(qty) || 1} &bull; <strong>${formatBDT(lineUnitPrice * (Number(qty) || 1))}</strong>
+        </div>
+        ${
+          selectedGift
+            ? `<div class="cart-item-gift">🎁 Gift: ${escapeHtml(selectedGift.name)}${selectedGift.weightLabel ? ` (${escapeHtml(selectedGift.weightLabel)})` : ""} (+${formatBDT(selectedGift.extraPrice)})</div>`
+            : ""
+        }
+      </div>
+    </div>
+
+    <div class="added-cart-summary-bar">
+      <span>Cart: ${totalCount} item${totalCount === 1 ? "" : "s"}</span>
+      <span>Subtotal: ${formatBDT(subtotal)}</span>
+    </div>
+
+    <div class="added-cart-actions">
+      <button id="addedGoToCartBtn" type="button" class="btn btn-primary btn-block">
+        🛒 Go to Cart for Checkout
+      </button>
+      <button id="addedBuyMoreBtn" type="button" class="btn btn-outline btn-block">
+        🛍️ Buy More Products
+      </button>
+      <button id="addedDirectCheckoutBtn" type="button" class="added-cart-link">
+        Proceed directly to Checkout &rarr;
+      </button>
+    </div>
+  `;
+
+  backdrop.classList.remove("hidden");
+
+  document.getElementById("addedGoToCartBtn")?.addEventListener("click", () => {
+    backdrop.classList.add("hidden");
+    if (onGoToCart) onGoToCart();
+  });
+
+  document.getElementById("addedBuyMoreBtn")?.addEventListener("click", () => {
+    backdrop.classList.add("hidden");
+    if (onContinueShopping) onContinueShopping();
+  });
+
+  document.getElementById("addedDirectCheckoutBtn")?.addEventListener("click", () => {
+    backdrop.classList.add("hidden");
+    if (onProceedCheckout) onProceedCheckout();
+  });
+}
+
+export function openExitReminderModal(
+  state,
+  { onGoToCart, onProceedCheckout, onContinueShopping, onLeaveAnyway }
+) {
+  const backdrop = document.getElementById("exitCartModalBackdrop");
+  const body = document.getElementById("exitCartModalBody");
+  if (!backdrop || !body) return;
+
+  const items = state.cart || [];
+  if (items.length === 0) return;
+
+  const totalCount = items.reduce((s, i) => s + Number(i.qty), 0);
+  const subtotal = getCartSubtotal(items);
+  const discount = evaluateUserDiscount(state.user, subtotal, state.discountRules);
+  const netSubtotal = Math.max(0, subtotal - (discount?.amount || 0));
+
+  const waLines = [
+    `Assalamu Alaikum! I have items in my ${BRAND.nameEn} cart and had a quick question before ordering:`,
+    ...items.map((i) => {
+      const g = i.selectedGift ? ` + Gift: ${i.selectedGift.name}` : "";
+      return `- ${i.nameBn} (${i.weightLabel})${g} x ${i.qty} = ${formatBDT(i.price * i.qty)}`;
+    }),
+    `Estimated Total: ${formatBDT(netSubtotal)}`,
+  ];
+
+  const previewItems = items.slice(0, 4);
+  const extraCount = items.length - previewItems.length;
+
+  body.innerHTML = `
+    <p style="font-family:var(--font-bn); font-size:0.98rem; font-weight:700; color:var(--brand-green-900); margin-bottom:0.25rem;">
+      অর্ডারটি সম্পূর্ণ না করেই চলে যাচ্ছেন?
+    </p>
+    <p style="font-size:0.88rem; color:var(--text-secondary);">
+      You still have <strong>${totalCount} item${totalCount === 1 ? "" : "s"}</strong> saved in your cart. Complete your order now or continue browsing anytime.
+    </p>
+
+    <div class="exit-cart-list">
+      ${previewItems
+        .map(
+          (i) => `
+          <div class="exit-cart-item">
+            <div>
+              <strong style="font-family:var(--font-bn);">${escapeHtml(i.nameBn)}</strong>
+              <div style="font-size:0.78rem; color:var(--text-muted);">${escapeHtml(i.weightLabel)} &times; ${i.qty}</div>
+              ${
+                i.selectedGift
+                  ? `<div style="font-size:0.75rem; color:var(--brand-gold-600); font-weight:600;">🎁 ${escapeHtml(i.selectedGift.name)} (+${formatBDT(i.selectedGift.extraPrice)})</div>`
+                  : ""
+              }
+            </div>
+            <strong>${formatBDT(i.price * i.qty)}</strong>
+          </div>`
+        )
+        .join("")}
+      ${
+        extraCount > 0
+          ? `<div style="text-align:center; font-size:0.8rem; color:var(--text-muted);">+ ${extraCount} more item${extraCount === 1 ? "" : "s"} in cart</div>`
+          : ""
+      }
+    </div>
+
+    <div class="added-cart-summary-bar">
+      <span>Estimated Total</span>
+      <span>${formatBDT(netSubtotal)}</span>
+    </div>
+
+    <div class="added-cart-actions">
+      <button id="exitCheckoutNowBtn" type="button" class="btn btn-primary btn-block">
+        🛒 Go to Cart &amp; Complete Order
+      </button>
+      <button id="exitContinueBtn" type="button" class="btn btn-outline btn-block">
+        🛍️ Stay &amp; Buy More Products
+      </button>
+      <a href="${escapeHtml(buildWhatsAppUrl(BRAND.whatsappNumber, waLines.join("\n")))}" target="_blank" rel="noopener noreferrer" class="btn btn-whatsapp btn-block">
+        💬 Have a Question? Ask on WhatsApp
+      </a>
+      <button id="exitLeaveAnywayBtn" type="button" class="exit-leave-link">
+        Leave without placing order
+      </button>
+    </div>
+  `;
+
+  backdrop.classList.remove("hidden");
+
+  document.getElementById("exitCheckoutNowBtn")?.addEventListener("click", () => {
+    backdrop.classList.add("hidden");
+    if (onGoToCart) onGoToCart();
+    else if (onProceedCheckout) onProceedCheckout();
+  });
+
+  document.getElementById("exitContinueBtn")?.addEventListener("click", () => {
+    backdrop.classList.add("hidden");
+    if (onContinueShopping) onContinueShopping();
+  });
+
+  document.getElementById("exitLeaveAnywayBtn")?.addEventListener("click", () => {
+    backdrop.classList.add("hidden");
+    if (onLeaveAnyway) onLeaveAnyway();
   });
 }

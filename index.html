@@ -224,6 +224,28 @@
     </div>
   </div>
 
+  <!-- Added to Cart Prompt Modal -->
+  <div id="addedToCartModalBackdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="addedToCartModalTitle">
+    <div class="modal modal-sm">
+      <div class="modal-header">
+        <h3 id="addedToCartModalTitle">✓ Added to Cart</h3>
+        <button id="closeAddedToCartModalBtn" class="icon-close" type="button" aria-label="Close">&times;</button>
+      </div>
+      <div id="addedToCartModalBody" class="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Exit Cart Reminder Modal -->
+  <div id="exitCartModalBackdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="exitCartModalTitle">
+    <div class="modal">
+      <div class="modal-header">
+        <h3 id="exitCartModalTitle">🛒 Items Waiting in Your Cart</h3>
+        <button id="closeExitCartModalBtn" class="icon-close" type="button" aria-label="Close">&times;</button>
+      </div>
+      <div id="exitCartModalBody" class="modal-body"></div>
+    </div>
+  </div>
+
   <!-- Toast Container -->
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 

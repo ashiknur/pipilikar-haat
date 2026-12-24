@@ -21,7 +21,12 @@ import {
   renderProductGrid,
   openProductDetailModal,
 } from "./ui/storefrontUI.js";
-import { renderCartDrawer, openCheckoutModal } from "./ui/cartUI.js";
+import {
+  renderCartDrawer,
+  openCheckoutModal,
+  openAddedToCartModal,
+  openExitReminderModal,
+} from "./ui/cartUI.js";
 import { openAuthModal } from "./ui/authUI.js";
 import { showToast } from "./ui/toast.js";
 
@@ -41,6 +46,127 @@ const appState = {
 let unsubDiscounts = () => {};
 let unsubPromo = () => {};
 
+// Exit-reminder state
+let exitReminderShown = false;
+let allowLeaveWithoutPrompt = false;
+let internalNavInProgress = false;
+let backGuardPushed = false;
+
+function hasUnorderedCartItems() {
+  return Array.isArray(appState.cart) && appState.cart.length > 0;
+}
+
+function isAnyOverlayOpen() {
+  const ids = [
+    "productModalBackdrop",
+    "authModalBackdrop",
+    "cartDrawerBackdrop",
+    "checkoutModalBackdrop",
+    "addedToCartModalBackdrop",
+    "exitCartModalBackdrop",
+  ];
+  return ids.some((id) => {
+    const el = document.getElementById(id);
+    return el && !el.classList.contains("hidden");
+  });
+}
+
+function armBackButtonGuard() {
+  if (backGuardPushed || !hasUnorderedCartItems()) return;
+  try {
+    history.pushState({ phCartGuard: true }, "", window.location.href);
+    backGuardPushed = true;
+  } catch {
+    // Ignore history API restrictions
+  }
+}
+
+function openCartDrawerNow() {
+  refreshCart();
+  logVisitorActivity("Opened Cart Drawer");
+  document.getElementById("cartDrawerBackdrop")?.classList.remove("hidden");
+}
+
+function openCheckoutNow() {
+  document.getElementById("cartDrawerBackdrop")?.classList.add("hidden");
+  openCheckoutModal(appState, {
+    onOrderCompleted: async () => {
+      allowLeaveWithoutPrompt = true;
+      exitReminderShown = true;
+      if (appState.user) {
+        appState.profile = await getUserProfile(appState.user.uid);
+      }
+      refreshCart();
+    },
+  });
+}
+
+function triggerExitCartReminder(reason = "exit_intent") {
+  if (!hasUnorderedCartItems() || allowLeaveWithoutPrompt || exitReminderShown) return;
+  if (reason === "exit_intent" && isAnyOverlayOpen()) return;
+
+  exitReminderShown = true;
+  logVisitorActivity(`Shown Exit Cart Reminder (${reason})`);
+
+  openExitReminderModal(appState, {
+    onGoToCart: openCartDrawerNow,
+    onProceedCheckout: openCheckoutNow,
+    onContinueShopping: () => {
+      showToast("Your items are saved in the cart whenever you're ready.", "info");
+    },
+    onLeaveAnyway: () => {
+      allowLeaveWithoutPrompt = true;
+      showToast("Your cart is saved if you come back later.", "info");
+    },
+  });
+}
+
+function setupLeaveSiteReminders() {
+  // 1. Native browser confirmation when closing tab, refreshing, or navigating away from the site
+  window.addEventListener("beforeunload", (e) => {
+    if (!hasUnorderedCartItems() || allowLeaveWithoutPrompt || internalNavInProgress) {
+      return;
+    }
+    e.preventDefault();
+    e.returnValue = "";
+  });
+
+  // 2. Allow clicking internal Pipilikar Haat links without false leave prompt
+  document.addEventListener("click", (e) => {
+    const link = e.target.closest("a[href]");
+    if (!link) return;
+    const href = link.getAttribute("href") || "";
+    const target = link.getAttribute("target");
+    if (target === "_blank" || href.startsWith("#")) return;
+    try {
+      const dest = new URL(href, window.location.href);
+      if (dest.origin === window.location.origin) {
+        internalNavInProgress = true;
+        setTimeout(() => {
+          internalNavInProgress = false;
+        }, 1500);
+      }
+    } catch {
+      // Ignore malformed href
+    }
+  });
+
+  // 3. Desktop exit-intent: cursor moves up toward browser tabs / address bar
+  document.addEventListener("mouseout", (e) => {
+    if (e.clientY <= 6 && !e.relatedTarget && !e.toElement) {
+      triggerExitCartReminder("exit_intent");
+    }
+  });
+
+  // 4. Mobile & browser Back-button single-shot reminder (never traps the user)
+  window.addEventListener("popstate", () => {
+    if (backGuardPushed && hasUnorderedCartItems() && !allowLeaveWithoutPrompt && !exitReminderShown) {
+      backGuardPushed = false;
+      triggerExitCartReminder("back_button");
+    }
+  });
+}
+
 function refreshCatalog(activityNote) {
   if (typeof activityNote === "string" && activityNote) {
     logVisitorActivity(activityNote);
@@ -51,24 +177,17 @@ function refreshCatalog(activityNote) {
     onAddToCart: handleAddToCart,
     onOpenDetail: (product) => {
       logVisitorActivity(`Viewed Product: ${product.nameBn || product.nameEn}`);
-      openProductDetailModal(product, appState.categories, { onAddToCart: handleAddToCart, allProducts: appState.products });
+      openProductDetailModal(product, appState.categories, {
+        onAddToCart: handleAddToCart,
+        allProducts: appState.products,
+      });
     },
   });
 }
 
 function refreshCart() {
   renderCartDrawer(appState, {
-    onOpenCheckout: () => {
-      document.getElementById("cartDrawerBackdrop")?.classList.add("hidden");
-      openCheckoutModal(appState, {
-        onOrderCompleted: async () => {
-          if (appState.user) {
-            appState.profile = await getUserProfile(appState.user.uid);
-          }
-          refreshCart();
-        },
-      });
-    },
+    onOpenCheckout: openCheckoutNow,
   });
 }
 
@@ -76,27 +195,37 @@ async function handleAddToCart(product, qty = 1, selectedGift = null) {
   await addToCart(product, qty, selectedGift);
   const giftLabel = selectedGift ? ` + ${selectedGift.name}` : "";
   logVisitorActivity(`Added to Cart: ${product.nameBn}${giftLabel} x${qty}`);
-  showToast(`Added ${product.nameBn} (${product.weightLabel})${giftLabel} to cart.`, "success");
+
+  // Re-arm exit reminder whenever a customer adds a new item
+  allowLeaveWithoutPrompt = false;
+  exitReminderShown = false;
+  armBackButtonGuard();
+
+  openAddedToCartModal(product, qty, selectedGift, appState, {
+    onGoToCart: openCartDrawerNow,
+    onProceedCheckout: openCheckoutNow,
+    onContinueShopping: () => {
+      showToast(`Saved ${product.nameBn} (${product.weightLabel}) in your cart.`, "success");
+    },
+  });
 }
 
 function wireStaticListeners() {
   document.getElementById("currentYear").textContent = String(new Date().getFullYear());
   initWhatsAppLinks();
   bindFilterInputs(appState.filters, refreshCatalog);
+  setupLeaveSiteReminders();
 
   document.getElementById("authNavBtn")?.addEventListener("click", () => openAuthModal());
-
-  document.getElementById("cartNavBtn")?.addEventListener("click", () => {
-    refreshCart();
-    logVisitorActivity("Opened Cart Drawer");
-    document.getElementById("cartDrawerBackdrop")?.classList.remove("hidden");
-  });
+  document.getElementById("cartNavBtn")?.addEventListener("click", openCartDrawerNow);
 
   const closePairs = [
     ["closeProductModalBtn", "productModalBackdrop"],
     ["closeAuthModalBtn", "authModalBackdrop"],
     ["closeCartDrawerBtn", "cartDrawerBackdrop"],
     ["closeCheckoutModalBtn", "checkoutModalBackdrop"],
+    ["closeAddedToCartModalBtn", "addedToCartModalBackdrop"],
+    ["closeExitCartModalBtn", "exitCartModalBackdrop"],
   ];
 
   closePairs.forEach(([btnId, backdropId]) => {
