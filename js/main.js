@@ -5,6 +5,10 @@ import { subscribeCart, bindCartToUser, addToCart } from "./services/cartService
 import { subscribeDiscountRules } from "./services/discountService.js";
 import { subscribePublicSettings, subscribePromoSettings } from "./services/settingsService.js";
 import {
+  captureReferralFromUrl,
+  subscribeUserReferralPurchases,
+} from "./services/referralService.js";
+import {
   initVisitorTracking,
   attachVisitorIdentity,
   logVisitorActivity,
@@ -30,6 +34,8 @@ import {
 import { openAuthModal } from "./ui/authUI.js";
 import { showToast } from "./ui/toast.js";
 
+const EXIT_REMINDER_KEY = "ph_exit_reminder_asked_once";
+
 const appState = {
   user: null,
   profile: null,
@@ -38,6 +44,7 @@ const appState = {
   categories: [],
   cart: [],
   discountRules: [],
+  referralPurchases: [],
   publicSettings: null,
   promoSettings: null,
   filters: createFilterState(),
@@ -45,15 +52,29 @@ const appState = {
 
 let unsubDiscounts = () => {};
 let unsubPromo = () => {};
-
-// Exit-reminder state
-let exitReminderShown = false;
-let allowLeaveWithoutPrompt = false;
-let internalNavInProgress = false;
+let unsubReferralPurchases = () => {};
+let autoRefModalPrompted = false;
 let backGuardPushed = false;
+let lastTriggerReason = "";
 
 function hasUnorderedCartItems() {
   return Array.isArray(appState.cart) && appState.cart.length > 0;
+}
+
+function wasExitReminderAsked() {
+  try {
+    return sessionStorage.getItem(EXIT_REMINDER_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function markExitReminderAsked() {
+  try {
+    sessionStorage.setItem(EXIT_REMINDER_KEY, "1");
+  } catch {
+    // Ignore storage errors
+  }
 }
 
 function isAnyOverlayOpen() {
@@ -71,8 +92,8 @@ function isAnyOverlayOpen() {
   });
 }
 
-function armBackButtonGuard() {
-  if (backGuardPushed || !hasUnorderedCartItems()) return;
+function armBackButtonGuardOnce() {
+  if (backGuardPushed || wasExitReminderAsked() || !hasUnorderedCartItems()) return;
   try {
     history.pushState({ phCartGuard: true }, "", window.location.href);
     backGuardPushed = true;
@@ -91,8 +112,7 @@ function openCheckoutNow() {
   document.getElementById("cartDrawerBackdrop")?.classList.add("hidden");
   openCheckoutModal(appState, {
     onOrderCompleted: async () => {
-      allowLeaveWithoutPrompt = true;
-      exitReminderShown = true;
+      markExitReminderAsked();
       if (appState.user) {
         appState.profile = await getUserProfile(appState.user.uid);
       }
@@ -101,12 +121,14 @@ function openCheckoutNow() {
   });
 }
 
-function triggerExitCartReminder(reason = "exit_intent") {
-  if (!hasUnorderedCartItems() || allowLeaveWithoutPrompt || exitReminderShown) return;
+function triggerPoliteExitReminderOnce(reason = "exit_intent") {
+  if (!hasUnorderedCartItems() || wasExitReminderAsked()) return;
   if (reason === "exit_intent" && isAnyOverlayOpen()) return;
 
-  exitReminderShown = true;
-  logVisitorActivity(`Shown Exit Cart Reminder (${reason})`);
+  // Immediately lock so it NEVER shows a second time this session
+  markExitReminderAsked();
+  lastTriggerReason = reason;
+  logVisitorActivity(`Shown Polite Checkout Reminder (${reason})`);
 
   openExitReminderModal(appState, {
     onGoToCart: openCartDrawerNow,
@@ -115,54 +137,30 @@ function triggerExitCartReminder(reason = "exit_intent") {
       showToast("Your items are saved in the cart whenever you're ready.", "info");
     },
     onLeaveAnyway: () => {
-      allowLeaveWithoutPrompt = true;
-      showToast("Your cart is saved if you come back later.", "info");
+      // If the user pressed Back and confirmed they want to leave, navigate back cleanly right away
+      if (lastTriggerReason === "back_button") {
+        history.back();
+      }
     },
   });
 }
 
-function setupLeaveSiteReminders() {
-  // 1. Native browser confirmation when closing tab, refreshing, or navigating away from the site
-  window.addEventListener("beforeunload", (e) => {
-    if (!hasUnorderedCartItems() || allowLeaveWithoutPrompt || internalNavInProgress) {
-      return;
-    }
-    e.preventDefault();
-    e.returnValue = "";
-  });
+function setupPoliteExitReminder() {
+  // Note: No native `beforeunload` dialog is attached, so the browser never shows
+  // the disruptive "Leave site? Changes you made may not be saved." warning.
 
-  // 2. Allow clicking internal Pipilikar Haat links without false leave prompt
-  document.addEventListener("click", (e) => {
-    const link = e.target.closest("a[href]");
-    if (!link) return;
-    const href = link.getAttribute("href") || "";
-    const target = link.getAttribute("target");
-    if (target === "_blank" || href.startsWith("#")) return;
-    try {
-      const dest = new URL(href, window.location.href);
-      if (dest.origin === window.location.origin) {
-        internalNavInProgress = true;
-        setTimeout(() => {
-          internalNavInProgress = false;
-        }, 1500);
-      }
-    } catch {
-      // Ignore malformed href
-    }
-  });
-
-  // 3. Desktop exit-intent: cursor moves up toward browser tabs / address bar
+  // 1. Desktop polite exit-intent: once per session when pointer leaves top edge toward tabs/close
   document.addEventListener("mouseout", (e) => {
     if (e.clientY <= 6 && !e.relatedTarget && !e.toElement) {
-      triggerExitCartReminder("exit_intent");
+      triggerPoliteExitReminderOnce("exit_intent");
     }
   });
 
-  // 4. Mobile & browser Back-button single-shot reminder (never traps the user)
+  // 2. Mobile & browser Back button: politely asks once; confirming leave exits immediately
   window.addEventListener("popstate", () => {
-    if (backGuardPushed && hasUnorderedCartItems() && !allowLeaveWithoutPrompt && !exitReminderShown) {
+    if (backGuardPushed && hasUnorderedCartItems() && !wasExitReminderAsked()) {
       backGuardPushed = false;
-      triggerExitCartReminder("back_button");
+      triggerPoliteExitReminderOnce("back_button");
     }
   });
 }
@@ -196,10 +194,8 @@ async function handleAddToCart(product, qty = 1, selectedGift = null) {
   const giftLabel = selectedGift ? ` + ${selectedGift.name}` : "";
   logVisitorActivity(`Added to Cart: ${product.nameBn}${giftLabel} x${qty}`);
 
-  // Re-arm exit reminder whenever a customer adds a new item
-  allowLeaveWithoutPrompt = false;
-  exitReminderShown = false;
-  armBackButtonGuard();
+  // Arm single-shot back guard only if user hasn't already seen/dismissed the reminder this session
+  armBackButtonGuardOnce();
 
   openAddedToCartModal(product, qty, selectedGift, appState, {
     onGoToCart: openCartDrawerNow,
@@ -214,7 +210,7 @@ function wireStaticListeners() {
   document.getElementById("currentYear").textContent = String(new Date().getFullYear());
   initWhatsAppLinks();
   bindFilterInputs(appState.filters, refreshCatalog);
-  setupLeaveSiteReminders();
+  setupPoliteExitReminder();
 
   document.getElementById("authNavBtn")?.addEventListener("click", () => openAuthModal());
   document.getElementById("cartNavBtn")?.addEventListener("click", openCartDrawerNow);
@@ -244,6 +240,7 @@ function wireStaticListeners() {
 }
 
 function boot() {
+  const capturedRef = captureReferralFromUrl();
   wireStaticListeners();
   initVisitorTracking("Storefront");
 
@@ -265,6 +262,9 @@ function boot() {
 
   subscribeCart((items) => {
     appState.cart = items;
+    if (items.length > 0) {
+      armBackButtonGuardOnce();
+    }
     refreshCart();
   });
 
@@ -290,6 +290,7 @@ function boot() {
 
     unsubDiscounts();
     unsubPromo();
+    unsubReferralPurchases();
 
     unsubDiscounts = subscribeDiscountRules((rules) => {
       appState.discountRules = rules;
@@ -300,6 +301,17 @@ function boot() {
       appState.promoSettings = promo;
       refreshCart();
     }, isLoggedIn);
+
+    unsubReferralPurchases = subscribeUserReferralPurchases(user?.uid || null, (list) => {
+      appState.referralPurchases = list;
+      refreshCart();
+    });
+
+    // If guest arrived via a shared referral link (?ref=CODE), open Register modal automatically
+    if (!user && capturedRef.fromUrl && capturedRef.code && !autoRefModalPrompted) {
+      autoRefModalPrompted = true;
+      openAuthModal({ initialTab: "register", initialRefCode: capturedRef.code });
+    }
 
     await bindCartToUser(user, profile);
     refreshCart();

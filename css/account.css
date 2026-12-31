@@ -125,3 +125,126 @@
     grid-template-columns: repeat(2, 1fr);
   }
 }
+
+
+/* Reference Code & Referral Rewards Section */
+.ref-code-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 1.15rem 1.25rem;
+  background: linear-gradient(135deg, var(--brand-green-900) 0%, #174c2a 100%);
+  color: #fff;
+  border-radius: var(--radius-md);
+  margin-bottom: 1rem;
+}
+
+.ref-code-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  background: rgba(255, 255, 255, 0.14);
+  border: 1px dashed rgba(212, 169, 68, 0.85);
+  color: #fff;
+  padding: 0.5rem 1rem;
+  border-radius: var(--radius-sm);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 1.35rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+}
+
+.ref-link-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  margin-bottom: 0.9rem;
+}
+
+.ref-link-row .input {
+  flex: 1;
+  min-width: 220px;
+  font-size: 0.84rem;
+  background: var(--brand-cream);
+}
+
+.ref-share-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 1.15rem;
+}
+
+.btn-messenger {
+  background: #0084ff;
+  color: #fff;
+}
+.btn-messenger:hover {
+  background: #006fd6;
+  transform: translateY(-1px);
+}
+
+.btn-facebook {
+  background: #1877f2;
+  color: #fff;
+}
+.btn-facebook:hover {
+  background: #1463c9;
+  transform: translateY(-1px);
+}
+
+.ref-stats-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 0.75rem;
+  margin-bottom: 1.15rem;
+}
+
+.ref-stat-box {
+  background: var(--brand-cream);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-sm);
+  padding: 0.85rem 1rem;
+}
+
+.ref-stat-box span {
+  display: block;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  margin-bottom: 0.2rem;
+}
+
+.ref-stat-box strong {
+  font-size: 1.3rem;
+  color: var(--brand-green-900);
+}
+
+.ref-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.ref-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.86rem;
+}
+
+.ref-table th,
+.ref-table td {
+  padding: 0.65rem 0.75rem;
+  border-bottom: 1px solid var(--border-light);
+  text-align: left;
+  vertical-align: middle;
+}
+
+.ref-table th {
+  background: var(--brand-cream);
+  font-size: 0.76rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
+}

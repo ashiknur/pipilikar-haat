@@ -11,7 +11,7 @@ import {
   normalizeEmail,
   renderOrderMessageTemplate,
 } from "../utils/format.js";
-import { updateOrderStatus, updateOrderByAdmin } from "../services/orderService.js";
+import { updateOrderStatus, updateOrderByAdmin, deleteOrderByAdmin } from "../services/orderService.js";
 import { showToast } from "./toast.js";
 
 const QUEUE_STATUSES = ["pending", "confirmed", "shipped"];
@@ -178,6 +178,7 @@ export function renderOrdersTab(container, state) {
                              )
                              .join("")}
                            ${o.discount ? `<div style="color:var(--success-600); font-size:0.82rem; font-weight:600; margin-top:0.2rem;">Discount: -${formatBDT(o.discount.amount)} (${escapeHtml(o.discount.label)})</div>` : ""}
+                           ${o.referralDiscount && o.referralDiscount.amount > 0 ? `<div style="color:var(--success-600); font-size:0.82rem; font-weight:600; margin-top:0.15rem;">Referral Discount: -${formatBDT(o.referralDiscount.amount)}</div>` : ""}
                            ${o.giftItem ? `<div style="color:var(--brand-gold-600); font-size:0.82rem; font-weight:700; margin-top:0.2rem;">First-Order Gift: ${escapeHtml(o.giftItem.nameBn)} (${escapeHtml(o.giftItem.weightLabel)})</div>` : ""}
                            ${o.adminNote ? `<div style="font-size:0.78rem; color:var(--brand-green-900); background:var(--brand-green-50); padding:0.25rem 0.45rem; border-radius:4px; margin-top:0.3rem;">Note: ${escapeHtml(o.adminNote)}</div>` : ""}
                          </td>
@@ -201,6 +202,7 @@ export function renderOrdersTab(container, state) {
                                  ? `<a href="${escapeHtml(emailHref)}" class="btn btn-email btn-sm" title="Quick Email">Email</a>`
                                  : ""
                              }
+                             <button type="button" class="btn btn-danger btn-sm" data-delete-order="${escapeHtml(o.id)}" title="Delete order (with confirmation)">🗑️ Delete</button>
                            </div>
                          </td>
                        </tr>`;
@@ -247,6 +249,25 @@ export function renderOrdersTab(container, state) {
     btn.addEventListener("click", () => {
       const order = allOrders.find((o) => o.id === btn.dataset.msgOrder);
       if (order) openIndividualMessageModal(order);
+    })
+  );
+
+  // Cautious Delete Order Modal
+  container.querySelectorAll("[data-delete-order]").forEach((btn) =>
+    btn.addEventListener("click", () => {
+      const order = allOrders.find((o) => o.id === btn.dataset.deleteOrder);
+      if (order) {
+        openDeleteOrderModal(order, {
+          onLocalRefresh: () => {
+            state.orders = (state.orders || []).filter((o) => o.id !== order.id);
+            renderOrdersTab(container, state);
+          },
+          onStatusRefresh: (newStatus) => {
+            order.status = newStatus;
+            renderOrdersTab(container, state);
+          },
+        });
+      }
     })
   );
 
@@ -953,4 +974,135 @@ export function openBulkMessageModal(allOrders = [], initialFilter = "queue") {
 
   renderBulkView();
   backdrop.classList.remove("hidden");
+}
+
+
+// ==================== CAUTIOUS DELETE ORDER MODAL ====================
+
+export function openDeleteOrderModal(order, { onLocalRefresh, onStatusRefresh } = {}) {
+  const { backdrop, titleEl, bodyEl } = getActionModalEls();
+  if (!backdrop || !bodyEl) return;
+
+  const orderId = order.orderId || order.id;
+  const customerName = order.shipping?.name || "Customer";
+  const phone = order.shipping?.phone || "No phone";
+  const email = getOrderEmail(order);
+  const currentStatus = order.status || "pending";
+
+  titleEl.textContent = `Delete Order — ${orderId}`;
+
+  bodyEl.innerHTML = `
+    <div class="delete-caution-banner">
+      <strong>⚠️ Caution: Permanent Order Deletion</strong>
+      Deleting this order will permanently remove it from your database and from the customer's <strong>My Orders</strong> history. This action <strong>cannot be undone</strong>.
+      <div style="margin-top:0.35rem;">
+        Tip: If you only want to cancel the order while keeping sales records, use <strong>Mark as Cancelled Instead</strong> below.
+      </div>
+    </div>
+
+    <div class="delete-order-summary">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; margin-bottom:0.4rem;">
+        <strong>Order ID: ${escapeHtml(orderId)}</strong>
+        <span class="status-pill status-${escapeHtml(currentStatus)}">${escapeHtml(currentStatus)}</span>
+      </div>
+      <div><strong>Customer:</strong> ${escapeHtml(customerName)} (${escapeHtml(phone)}${email ? `, ${escapeHtml(email)}` : ""})</div>
+      <div><strong>Placed:</strong> ${escapeHtml(formatDateTime(order.createdAt || order.createdAtMs))}</div>
+      <div style="margin-top:0.35rem;">
+        <strong>Items:</strong>
+        ${(order.items || [])
+          .map(
+            (i) =>
+              `<div>&bull; ${escapeHtml(i.nameBn || i.nameEn)} (${escapeHtml(i.weightLabel || "")}) &times; ${i.qty} — ${formatBDT(i.price * i.qty)}</div>`
+          )
+          .join("")}
+      </div>
+      <div style="margin-top:0.4rem; font-weight:700; color:var(--brand-green-900);">
+        Total: ${formatBDT(order.total)}
+      </div>
+    </div>
+
+    <label class="delete-confirm-check">
+      <input id="delOrderUnderstandCheck" type="checkbox" />
+      <span>I understand this order will be permanently erased and cannot be recovered.</span>
+    </label>
+
+    <div class="form-group">
+      <label for="delOrderConfirmInput">
+        Type the exact Order ID <code>${escapeHtml(orderId)}</code> to unlock permanent deletion:
+      </label>
+      <input id="delOrderConfirmInput" class="input" type="text" autocomplete="off" placeholder="${escapeHtml(orderId)}" />
+    </div>
+
+    <div style="display:flex; flex-wrap:wrap; gap:0.6rem; margin-top:1rem;">
+      <button id="delOrderSubmitBtn" type="button" class="btn btn-danger" style="flex:1;" disabled>
+        🗑️ Permanently Delete Order
+      </button>
+      ${
+        currentStatus !== "cancelled"
+          ? `<button id="delOrderMarkCancelBtn" type="button" class="btn btn-outline">Mark as Cancelled Instead</button>`
+          : ""
+      }
+      <button id="delOrderAbortBtn" type="button" class="btn btn-outline">Keep Order</button>
+    </div>
+  `;
+
+  backdrop.classList.remove("hidden");
+
+  const checkEl = document.getElementById("delOrderUnderstandCheck");
+  const inputEl = document.getElementById("delOrderConfirmInput");
+  const delBtn = document.getElementById("delOrderSubmitBtn");
+
+  function syncUnlockState() {
+    const typed = (inputEl?.value || "").trim().toUpperCase();
+    const expected = String(orderId).trim().toUpperCase();
+    const unlocked = Boolean(checkEl?.checked) && typed === expected;
+    if (delBtn) delBtn.disabled = !unlocked;
+  }
+
+  checkEl?.addEventListener("change", syncUnlockState);
+  inputEl?.addEventListener("input", syncUnlockState);
+
+  document.getElementById("delOrderAbortBtn")?.addEventListener("click", () => {
+    backdrop.classList.add("hidden");
+  });
+
+  document.getElementById("delOrderMarkCancelBtn")?.addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    btn.textContent = "Updating...";
+    try {
+      await updateOrderStatus(order.id, "cancelled");
+      showToast(`Order ${orderId} marked as cancelled (record kept).`, "success");
+      backdrop.classList.add("hidden");
+      if (onStatusRefresh) onStatusRefresh("cancelled");
+    } catch (err) {
+      showToast(err.message || "Could not update order status.", "error");
+      btn.disabled = false;
+      btn.textContent = "Mark as Cancelled Instead";
+    }
+  });
+
+  delBtn?.addEventListener("click", async () => {
+    delBtn.disabled = true;
+    delBtn.textContent = "Deleting...";
+    try {
+      await deleteOrderByAdmin(order.id);
+      showToast(`Order ${orderId} permanently deleted.`, "success");
+      backdrop.classList.add("hidden");
+      if (onLocalRefresh) onLocalRefresh();
+    } catch (err) {
+      const msg = String(err?.message || "");
+      if (msg.toLowerCase().includes("permission")) {
+        showToast(
+          "Permission denied: publish the updated firebase/firestore.rules (allow delete: if isAdmin();) in Firebase Console.",
+          "error",
+          7000
+        );
+      } else {
+        showToast(msg || "Could not delete order.", "error");
+      }
+      delBtn.disabled = false;
+      delBtn.textContent = "🗑️ Permanently Delete Order";
+    }
+  });
 }

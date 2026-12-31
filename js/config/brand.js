@@ -285,4 +285,9 @@ export const DEFAULT_PROMO_SETTINGS = {
     giftName: "",
     giftWeight: "",
   },
+  referralProgram: {
+    enabled: true,
+    rewardType: "percent", // "percent" of each purchased product price | "fixed" BDT per item unit
+    rewardValue: 5,
+  },
 };

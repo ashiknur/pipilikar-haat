@@ -4,6 +4,10 @@ import { subscribeProducts, seedDefaultProducts } from "./services/productServic
 import { subscribeCategories } from "./services/categoryService.js";
 import { subscribeAllOrders } from "./services/orderService.js";
 import { subscribeDiscountRules } from "./services/discountService.js";
+import {
+  subscribeAllUsersForAdmin,
+  subscribeAllReferralPurchasesForAdmin,
+} from "./services/referralService.js";
 import { subscribePublicSettings, subscribePromoSettings } from "./services/settingsService.js";
 import {
   subscribeActiveCartsForAdmin,
@@ -25,6 +29,8 @@ const adminState = {
   activeCarts: [],
   orders: [],
   discountRules: [],
+  users: [],
+  referralPurchases: [],
   publicSettings: null,
   promoSettings: null,
   analyticsSummary: { totalVisits: 0, uniqueVisitors: 0 },
@@ -89,6 +95,14 @@ function startAdminSubscriptions() {
       adminState.discountRules = list;
       render();
     }, true),
+    subscribeAllUsersForAdmin((list) => {
+      adminState.users = list;
+      render();
+    }),
+    subscribeAllReferralPurchasesForAdmin((list) => {
+      adminState.referralPurchases = list;
+      render();
+    }),
     subscribePublicSettings((cfg) => {
       adminState.publicSettings = cfg;
       render();

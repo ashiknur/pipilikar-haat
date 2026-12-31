@@ -14,6 +14,7 @@ import { saveProduct, deleteProduct } from "../services/productService.js";
 import { addCategory, deleteCategory } from "../services/categoryService.js";
 import { uploadProductImageFile } from "../services/imageService.js";
 import { renderOrdersTab } from "./adminOrderUI.js";
+import { renderReferralsTab } from "./adminReferralUI.js";
 import { saveDiscountRule, deleteDiscountRule } from "../services/discountService.js";
 import { savePublicSettings, savePromoSettings } from "../services/settingsService.js";
 import { openImageLightbox } from "./lightboxUI.js";
@@ -26,6 +27,7 @@ const TAB_TITLES = {
   orders: "Orders Management",
   visitors: "Visitors & Daily Activity History",
   discounts: "Domain & User Discounts",
+  referrals: "Reference Codes & Referral Purchases",
   offers: "First-Order Gift, Offer Banner & Payments",
 };
 
@@ -49,6 +51,12 @@ export function renderAdminTab(tab, state, callbacks = {}) {
     orderBadge.textContent = String(pending);
     orderBadge.classList.toggle("hidden", pending === 0);
   }
+  const refBadge = document.getElementById("referralAlertBadge");
+  if (refBadge) {
+    const availRefs = (state.referralPurchases || []).filter((p) => p.status === "available").length;
+    refBadge.textContent = String(availRefs);
+    refBadge.classList.toggle("hidden", availRefs === 0);
+  }
 
   switch (tab) {
     case "products":
@@ -65,6 +73,9 @@ export function renderAdminTab(tab, state, callbacks = {}) {
       break;
     case "discounts":
       renderDiscountsTab(container, state);
+      break;
+    case "referrals":
+      renderReferralsTab(container, state);
       break;
     case "offers":
       renderOffersAndSettingsTab(container, state);

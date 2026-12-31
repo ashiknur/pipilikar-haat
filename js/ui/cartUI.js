@@ -3,6 +3,7 @@ import { escapeHtml, sanitizeImageUrl } from "../utils/sanitize.js";
 import { buildWhatsAppUrl, formatBDT, getProductImages, getProductPricing } from "../utils/format.js";
 import { getCartSubtotal, updateCartQty, removeFromCart, clearCart } from "../services/cartService.js";
 import { evaluateUserDiscount } from "../services/discountService.js";
+import { evaluateReferralDiscount } from "../services/referralService.js";
 import { evaluateFirstOrderGift } from "../services/giftService.js";
 import { getEnabledPaymentMethods, PaymentGatewayRegistry } from "../services/paymentService.js";
 import { placeOrder } from "../services/orderService.js";
@@ -32,8 +33,10 @@ export function renderCartDrawer(state, { onOpenCheckout }) {
 
   const subtotal = getCartSubtotal(items);
   const discount = evaluateUserDiscount(state.user, subtotal, state.discountRules);
+  const afterMemberDiscount = Math.max(0, subtotal - (discount?.amount || 0));
+  const refDiscount = evaluateReferralDiscount(state.referralPurchases || [], afterMemberDiscount);
   const gift = evaluateFirstOrderGift(state.user, state.profile, state.promoSettings, state.products);
-  const netSubtotal = Math.max(0, subtotal - (discount?.amount || 0));
+  const netSubtotal = Math.max(0, afterMemberDiscount - (refDiscount.appliedAmount || 0));
 
   body.innerHTML = items
     .map(
@@ -90,6 +93,14 @@ export function renderCartDrawer(state, { onOpenCheckout }) {
            </div>`
         : ""
     }
+    ${
+      refDiscount.appliedAmount > 0
+        ? `<div class="summary-row savings">
+             <span>Referral Discount (${refDiscount.availableCount} referred item${refDiscount.availableCount === 1 ? "" : "s"})</span>
+             <span>-${formatBDT(refDiscount.appliedAmount)}</span>
+           </div>`
+        : ""
+    }
     <div class="summary-row total">
       <span>Estimated Total</span>
       <span>${formatBDT(netSubtotal)}</span>
@@ -125,6 +136,9 @@ export function openCheckoutModal(state, { onOrderCompleted }) {
 
   const subtotal = getCartSubtotal(items);
   const discount = evaluateUserDiscount(state.user, subtotal, state.discountRules);
+  const afterMemberDiscount = Math.max(0, subtotal - (discount?.amount || 0));
+  const refEval = evaluateReferralDiscount(state.referralPurchases || [], afterMemberDiscount);
+  let applyReferralCredit = refEval.appliedAmount > 0;
   const gift = evaluateFirstOrderGift(state.user, state.profile, state.promoSettings, state.products);
   const paymentMethods = getEnabledPaymentMethods(state.publicSettings);
   const feeInside = Number(state.publicSettings?.deliveryFeeInside ?? 60);
@@ -145,8 +159,9 @@ export function openCheckoutModal(state, { onOrderCompleted }) {
     return feeOutside;
   };
 
+  const getActiveRefAmount = () => (applyReferralCredit ? refEval.appliedAmount : 0);
   const computeTotal = () =>
-    Math.max(0, subtotal - (discount?.amount || 0) + getFeeForZone(selectedZone));
+    Math.max(0, subtotal - (discount?.amount || 0) - getActiveRefAmount() + getFeeForZone(selectedZone));
 
   const zoneMeta = DELIVERY_ZONES[selectedZone] || DELIVERY_ZONES.inside;
 
@@ -221,6 +236,17 @@ export function openCheckoutModal(state, { onOrderCompleted }) {
             ? `<div class="summary-row savings"><span>${escapeHtml(discount.label)}</span><span>-${formatBDT(discount.amount)}</span></div>`
             : ""
         }
+        ${
+          refEval.appliedAmount > 0
+            ? `<label style="display:flex; align-items:center; justify-content:space-between; gap:0.5rem; margin:0.45rem 0; padding:0.45rem 0.6rem; background:var(--brand-green-50); border:1px solid #c3decb; border-radius:6px; font-size:0.84rem; color:var(--brand-green-900); cursor:pointer;">
+                 <span style="display:flex; align-items:center; gap:0.45rem; font-weight:600;">
+                   <input id="applyReferralCreditChk" type="checkbox" checked style="accent-color:var(--brand-green-900);" />
+                   Apply Referral Discount (${refEval.entryIds.length} referred item${refEval.entryIds.length === 1 ? "" : "s"})
+                 </span>
+                 <strong id="checkoutRefDiscVal" style="color:var(--success-600);">-${formatBDT(refEval.appliedAmount)}</strong>
+               </label>`
+            : ""
+        }
         <div class="summary-row"><span>Delivery Charge</span><span id="checkoutDeliveryFee">${getFeeForZone(selectedZone) === 0 ? "Free (৳0)" : formatBDT(getFeeForZone(selectedZone))}</span></div>
         <div class="summary-row total"><span>Total Payable</span><span id="checkoutGrandTotal">${formatBDT(computeTotal())}</span></div>
       </div>
@@ -233,6 +259,13 @@ export function openCheckoutModal(state, { onOrderCompleted }) {
   const zoneSelect = document.getElementById("shipZone");
   const addrLabel = document.getElementById("shipAddressLabel");
   const addrInput = document.getElementById("shipAddress");
+
+  document.getElementById("applyReferralCreditChk")?.addEventListener("change", (e) => {
+    applyReferralCredit = Boolean(e.target.checked);
+    const valEl = document.getElementById("checkoutRefDiscVal");
+    if (valEl) valEl.textContent = applyReferralCredit ? `-${formatBDT(refEval.appliedAmount)}` : formatBDT(0);
+    document.getElementById("checkoutGrandTotal").textContent = formatBDT(computeTotal());
+  });
 
   zoneSelect?.addEventListener("change", (e) => {
     selectedZone = e.target.value;
@@ -266,10 +299,20 @@ export function openCheckoutModal(state, { onOrderCompleted }) {
 
       const order = await placeOrder({
         user: state.user,
+        buyerProfile: state.profile,
+        promoSettings: state.promoSettings,
         items,
         shipping,
         paymentMethod,
         discount,
+        referralDiscount:
+          applyReferralCredit && refEval.appliedAmount > 0
+            ? {
+                amount: refEval.appliedAmount,
+                entryIds: refEval.entryIds,
+                itemCount: refEval.entryIds.length,
+              }
+            : null,
         giftItem: gift,
         deliveryFee,
       });
@@ -449,10 +492,10 @@ export function openExitReminderModal(
 
   body.innerHTML = `
     <p style="font-family:var(--font-bn); font-size:0.98rem; font-weight:700; color:var(--brand-green-900); margin-bottom:0.25rem;">
-      অর্ডারটি সম্পূর্ণ না করেই চলে যাচ্ছেন?
+      আপনার কার্টে ${totalCount}টি পণ্য রয়েছে — যাওয়ার আগে চেকআউট করতে চান?
     </p>
     <p style="font-size:0.88rem; color:var(--text-secondary);">
-      You still have <strong>${totalCount} item${totalCount === 1 ? "" : "s"}</strong> saved in your cart. Complete your order now or continue browsing anytime.
+      Just a quick reminder before you go — your <strong>${totalCount} item${totalCount === 1 ? "" : "s"}</strong> are ready for checkout. If you're heading out, no worries — we won't ask again.
     </p>
 
     <div class="exit-cart-list">
@@ -487,16 +530,16 @@ export function openExitReminderModal(
 
     <div class="added-cart-actions">
       <button id="exitCheckoutNowBtn" type="button" class="btn btn-primary btn-block">
-        🛒 Go to Cart &amp; Complete Order
+        🛒 Go to Cart for Checkout
       </button>
       <button id="exitContinueBtn" type="button" class="btn btn-outline btn-block">
-        🛍️ Stay &amp; Buy More Products
+        🛍️ Stay &amp; Keep Browsing
       </button>
       <a href="${escapeHtml(buildWhatsAppUrl(BRAND.whatsappNumber, waLines.join("\n")))}" target="_blank" rel="noopener noreferrer" class="btn btn-whatsapp btn-block">
         💬 Have a Question? Ask on WhatsApp
       </a>
       <button id="exitLeaveAnywayBtn" type="button" class="exit-leave-link">
-        Leave without placing order
+        No thanks, I'm leaving for now
       </button>
     </div>
   `;

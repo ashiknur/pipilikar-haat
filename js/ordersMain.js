@@ -103,6 +103,7 @@ function renderOrdersList(orders, user) {
           <div><strong>Recipient:</strong> ${escapeHtml(o.shipping?.name || "")} (${escapeHtml(o.shipping?.phone || "")})</div>
           <div><strong>Address / Pickup:</strong> ${escapeHtml(o.shipping?.address || "")}</div>
           ${o.discount ? `<div style="color:var(--success-600); font-weight:600;"><strong>${escapeHtml(o.discount.label)}:</strong> -${formatBDT(o.discount.amount)}</div>` : ""}
+          ${o.referralDiscount && o.referralDiscount.amount > 0 ? `<div style="color:var(--success-600); font-weight:600;"><strong>Referral Discount:</strong> -${formatBDT(o.referralDiscount.amount)}</div>` : ""}
           ${o.adminNote ? `<div style="margin-top:0.35rem; padding:0.5rem 0.7rem; background:var(--brand-green-50); border:1px solid #c3decb; border-radius:6px; color:var(--brand-green-900);"><strong>Store Note:</strong> ${escapeHtml(o.adminNote)}</div>` : ""}
         </div>
 

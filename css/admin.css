@@ -527,3 +527,53 @@
   background: var(--success-100);
   border-color: #b8e3c8;
 }
+
+
+/* Cautious Delete Order Modal */
+.delete-caution-banner {
+  background: #fff2f0;
+  border: 1px solid #f5b7b1;
+  border-left: 4px solid var(--danger-600);
+  border-radius: var(--radius-sm);
+  padding: 0.9rem 1rem;
+  color: #781d18;
+  margin-bottom: 1rem;
+  font-size: 0.88rem;
+  line-height: 1.5;
+}
+
+.delete-caution-banner strong {
+  display: block;
+  font-size: 0.96rem;
+  margin-bottom: 0.25rem;
+  color: var(--danger-600);
+}
+
+.delete-order-summary {
+  background: var(--brand-cream);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-sm);
+  padding: 0.85rem 1rem;
+  margin-bottom: 1rem;
+  font-size: 0.86rem;
+}
+
+.delete-confirm-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.55rem;
+  padding: 0.65rem 0.75rem;
+  background: #fafafa;
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-sm);
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  margin-bottom: 0.85rem;
+  cursor: pointer;
+}
+
+.delete-confirm-check input {
+  margin-top: 0.2rem;
+  accent-color: var(--danger-600);
+}

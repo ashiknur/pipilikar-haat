@@ -12,9 +12,18 @@ import {
   doc,
   getDoc,
   setDoc,
+  onSnapshot,
   serverTimestamp,
 } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js";
 import { auth, db, isFirebaseConfigured, localStore } from "../config/firebase.js";
+import {
+  normalizeRefCode,
+  getPendingReferralCode,
+  clearPendingReferralCode,
+  lookupReferralCode,
+  reserveUniqueRefCodeForUser,
+  syncLocalUserRecord,
+} from "./referralService.js";
 
 const googleProvider = new GoogleAuthProvider();
 const localAuthListeners = new Set();
@@ -26,26 +35,88 @@ function notifyLocalAuth() {
   localAuthListeners.forEach((cb) => cb({ user, profile, isAdmin }));
 }
 
+async function resolveReferralInfo(rawCode, selfUid) {
+  const code = normalizeRefCode(rawCode);
+  if (!code) return null;
+  const found = await lookupReferralCode(code);
+  if (!found || !found.uid) return null;
+  if (found.uid === selfUid) return null;
+  return {
+    referredByUid: found.uid,
+    referredByCode: found.code,
+    referredByName: found.ownerName || "Member",
+    referredAtMs: Date.now(),
+  };
+}
+
 async function ensureUserDoc(user, extra = {}) {
   if (!isFirebaseConfigured || !db || !user) return null;
   const userRef = doc(db, "users", user.uid);
   const snap = await getDoc(userRef);
+
   if (!snap.exists()) {
+    const displayName = extra.displayName || user.displayName || "Customer";
+    let referenceCode = "";
+    try {
+      referenceCode = await reserveUniqueRefCodeForUser(user.uid, displayName);
+    } catch (err) {
+      console.error("Could not reserve reference code:", err);
+    }
+
+    const candidateRefCode = normalizeRefCode(extra.referenceCode || getPendingReferralCode());
+    const refInfo = candidateRefCode ? await resolveReferralInfo(candidateRefCode, user.uid) : null;
+    if (candidateRefCode) {
+      clearPendingReferralCode();
+    }
+
     const newProfile = {
       uid: user.uid,
       email: (user.email || "").toLowerCase(),
-      displayName: extra.displayName || user.displayName || "Customer",
+      displayName,
       phone: extra.phone || "",
       address: extra.address || "",
-      defaultZone: extra.defaultZone || "inside",
+      defaultZone: extra.defaultZone || "campus_pickup",
       orderCount: 0,
+      referenceCode,
+      referenceCodeDeletedByAdmin: false,
+      referredByUid: refInfo?.referredByUid || "",
+      referredByCode: refInfo?.referredByCode || "",
+      referredByName: refInfo?.referredByName || "",
+      referredAtMs: refInfo?.referredAtMs || null,
+      createdAtMs: Date.now(),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     };
     await setDoc(userRef, newProfile);
     return { ...newProfile, orderCount: 0 };
   }
-  return snap.data();
+
+  // Existing user: backfill a random reference code ONLY if they never had one and admin did NOT delete it
+  const existing = snap.data();
+  if (!existing.referenceCode && !existing.referenceCodeDeletedByAdmin) {
+    try {
+      const code = await reserveUniqueRefCodeForUser(
+        user.uid,
+        existing.displayName || user.displayName || "Customer"
+      );
+      await setDoc(
+        userRef,
+        {
+          uid: user.uid,
+          orderCount: Number(existing.orderCount || 0),
+          referenceCode: code,
+          referenceCodeDeletedByAdmin: false,
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+      return { ...existing, referenceCode: code, referenceCodeDeletedByAdmin: false };
+    } catch (err) {
+      console.error("Backfill reference code error:", err);
+    }
+  }
+
+  return existing;
 }
 
 export async function checkIsAdmin(user) {
@@ -67,7 +138,8 @@ export async function getUserProfile(uid) {
       orderCount: 0,
       phone: "",
       address: "",
-      defaultZone: "inside",
+      defaultZone: "campus_pickup",
+      referenceCode: "",
     });
   }
   try {
@@ -85,12 +157,14 @@ export async function updateUserProfile(uid, updates) {
     displayName: String(updates.displayName || "").trim().slice(0, 80),
     phone: String(updates.phone || "").trim().slice(0, 20),
     address: String(updates.address || "").trim().slice(0, 300),
-    defaultZone: allowedZones.includes(updates.defaultZone) ? updates.defaultZone : "inside",
+    defaultZone: allowedZones.includes(updates.defaultZone) ? updates.defaultZone : "campus_pickup",
   };
 
   if (!isFirebaseConfigured) {
     const existing = localStore.get(`user_profile_${uid}`, { uid, orderCount: 0 });
-    localStore.set(`user_profile_${uid}`, { ...existing, ...safeUpdates });
+    const next = { ...existing, ...safeUpdates };
+    localStore.set(`user_profile_${uid}`, next);
+    syncLocalUserRecord(next);
     notifyLocalAuth();
     return;
   }
@@ -113,6 +187,16 @@ export async function updateUserProfile(uid, updates) {
     },
     { merge: true }
   );
+
+  // Keep ownerName in referral_codes synced if user has an active code
+  const existingCode = existing.exists() ? normalizeRefCode(existing.data().referenceCode || "") : "";
+  if (existingCode && safeUpdates.displayName) {
+    await setDoc(
+      doc(db, "referral_codes", existingCode),
+      { uid, ownerName: safeUpdates.displayName, updatedAt: serverTimestamp() },
+      { merge: true }
+    ).catch(() => {});
+  }
 }
 
 export function subscribeAuth(callback) {
@@ -146,16 +230,26 @@ export async function loginWithEmail(email, password) {
       isLocalAdmin: false,
     };
     localStore.set("local_user", user);
-    if (!localStore.get(`user_profile_${uid}`, null)) {
-      localStore.set(`user_profile_${uid}`, {
+    let profile = localStore.get(`user_profile_${uid}`, null);
+    if (!profile) {
+      const code = await reserveUniqueRefCodeForUser(uid, user.displayName);
+      profile = {
         uid,
         email: user.email,
         displayName: user.displayName,
         phone: "",
         address: "",
-        defaultZone: "inside",
+        defaultZone: "campus_pickup",
         orderCount: 0,
-      });
+        referenceCode: code,
+        referenceCodeDeletedByAdmin: false,
+        referredByUid: "",
+        referredByCode: "",
+        referredByName: "",
+        createdAtMs: Date.now(),
+      };
+      localStore.set(`user_profile_${uid}`, profile);
+      syncLocalUserRecord(profile);
     }
     notifyLocalAuth();
     return user;
@@ -165,7 +259,15 @@ export async function loginWithEmail(email, password) {
   return cred.user;
 }
 
-export async function registerWithEmail({ name, email, password, phone }) {
+export async function registerWithEmail({ name, email, password, phone, referenceCode = "" }) {
+  const cleanRefInput = normalizeRefCode(referenceCode);
+  if (cleanRefInput) {
+    const validRef = await lookupReferralCode(cleanRefInput);
+    if (!validRef) {
+      throw new Error(`Reference code "${cleanRefInput}" was not found. Please check the code or leave it blank.`);
+    }
+  }
+
   if (!isFirebaseConfigured) {
     const uid = `local_${btoa(email.toLowerCase()).replace(/[^a-zA-Z0-9]/g, "").slice(0, 12)}`;
     const user = {
@@ -175,25 +277,42 @@ export async function registerWithEmail({ name, email, password, phone }) {
       emailVerified: true,
       isLocalAdmin: false,
     };
-    localStore.set("local_user", user);
-    localStore.set(`user_profile_${uid}`, {
+    const myCode = await reserveUniqueRefCodeForUser(uid, user.displayName);
+    const refInfo = cleanRefInput ? await resolveReferralInfo(cleanRefInput, uid) : null;
+    if (cleanRefInput) clearPendingReferralCode();
+
+    const profile = {
       uid,
       email: user.email,
       displayName: user.displayName,
       phone: phone || "",
       address: "",
-      defaultZone: "inside",
+      defaultZone: "campus_pickup",
       orderCount: 0,
-    });
+      referenceCode: myCode,
+      referenceCodeDeletedByAdmin: false,
+      referredByUid: refInfo?.referredByUid || "",
+      referredByCode: refInfo?.referredByCode || "",
+      referredByName: refInfo?.referredByName || "",
+      referredAtMs: refInfo?.referredAtMs || null,
+      createdAtMs: Date.now(),
+    };
+    localStore.set("local_user", user);
+    localStore.set(`user_profile_${uid}`, profile);
+    syncLocalUserRecord(profile);
     notifyLocalAuth();
-    return { user, verificationSent: false };
+    return { user, profile, verificationSent: false };
   }
 
   const cred = await createUserWithEmailAndPassword(auth, email, password);
   if (name) {
     await updateProfile(cred.user, { displayName: name.trim() });
   }
-  await ensureUserDoc(cred.user, { displayName: name.trim(), phone });
+  const profile = await ensureUserDoc(cred.user, {
+    displayName: name.trim(),
+    phone,
+    referenceCode: cleanRefInput,
+  });
   let verificationSent = false;
   try {
     await sendEmailVerification(cred.user);
@@ -201,15 +320,16 @@ export async function registerWithEmail({ name, email, password, phone }) {
   } catch {
     // Non-blocking
   }
-  return { user: cred.user, verificationSent };
+  return { user: cred.user, profile, verificationSent };
 }
 
-export async function loginWithGoogle() {
+export async function loginWithGoogle(optionalRefCode = "") {
   if (!isFirebaseConfigured) {
     throw new Error("Configure Firebase in js/config/firebase.js to use Google Sign-In.");
   }
+  const cleanRefInput = normalizeRefCode(optionalRefCode || getPendingReferralCode());
   const cred = await signInWithPopup(auth, googleProvider);
-  await ensureUserDoc(cred.user);
+  await ensureUserDoc(cred.user, { referenceCode: cleanRefInput });
   return cred.user;
 }
 
@@ -226,4 +346,20 @@ export async function logout() {
     return;
   }
   await signOut(auth);
+}
+
+
+export function subscribeUserProfile(uid, callback) {
+  if (!uid) return () => {};
+  if (!isFirebaseConfigured || !db) {
+    callback(localStore.get(`user_profile_${uid}`, null));
+    return () => {};
+  }
+  return onSnapshot(
+    doc(db, "users", uid),
+    (snap) => {
+      if (snap.exists()) callback({ uid: snap.id, ...snap.data() });
+    },
+    (err) => console.error("User profile listener error:", err)
+  );
 }

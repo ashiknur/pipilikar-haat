@@ -7,10 +7,15 @@ import {
   onSnapshot,
   runTransaction,
   updateDoc,
+  deleteDoc,
   serverTimestamp,
 } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js";
 import { db, isFirebaseConfigured, localStore } from "../config/firebase.js";
 import { getZoneLabel } from "../utils/format.js";
+import {
+  recordReferralPurchasesForOrder,
+  markReferralPurchasesRedeemed,
+} from "./referralService.js";
 
 function generateOrderId() {
   const now = new Date();
@@ -21,10 +26,13 @@ function generateOrderId() {
 
 export async function placeOrder({
   user,
+  buyerProfile = null,
+  promoSettings = null,
   items,
   shipping,
   paymentMethod,
   discount,
+  referralDiscount = null,
   giftItem,
   deliveryFee,
 }) {
@@ -40,7 +48,12 @@ export async function placeOrder({
 
   const subtotal = items.reduce((s, i) => s + Number(i.price) * Number(i.qty), 0);
   const discountAmount = discount ? Math.min(subtotal, Math.round(Number(discount.amount) || 0)) : 0;
-  const total = Math.max(0, subtotal - discountAmount + finalDeliveryFee);
+  const remainingAfterDiscount = Math.max(0, subtotal - discountAmount);
+  const referralDiscountAmount =
+    referralDiscount && Number(referralDiscount.amount) > 0
+      ? Math.min(remainingAfterDiscount, Math.round(Number(referralDiscount.amount) || 0))
+      : 0;
+  const total = Math.max(0, subtotal - discountAmount - referralDiscountAmount + finalDeliveryFee);
 
   const baseOrder = {
     id: orderId,
@@ -82,6 +95,14 @@ export async function placeOrder({
           amount: discountAmount,
         }
       : null,
+    referralDiscount:
+      referralDiscountAmount > 0
+        ? {
+            amount: referralDiscountAmount,
+            itemCount: Number(referralDiscount.itemCount || referralDiscount.entryIds?.length || 1),
+            entryIds: Array.isArray(referralDiscount.entryIds) ? referralDiscount.entryIds : [],
+          }
+        : null,
     giftItem: null,
     deliveryFee: finalDeliveryFee,
     total,
@@ -113,10 +134,23 @@ export async function placeOrder({
     const orders = localStore.get("orders", []);
     orders.unshift(finalOrder);
     localStore.set("orders", orders);
+
+    if (finalOrder.referralDiscount?.entryIds?.length) {
+      await markReferralPurchasesRedeemed(finalOrder.referralDiscount.entryIds, orderId);
+    }
+    const resolvedProfile =
+      buyerProfile || (user?.uid ? localStore.get(`user_profile_${user.uid}`, null) : null);
+    await recordReferralPurchasesForOrder({
+      order: finalOrder,
+      buyerUser: user,
+      buyerProfile: resolvedProfile,
+      promoSettings,
+    });
     return finalOrder;
   }
 
   const orderRef = doc(db, "orders", orderId);
+  let freshBuyerProfile = buyerProfile;
   const finalOrder = await runTransaction(db, async (tx) => {
     let appliedGift = null;
 
@@ -124,6 +158,9 @@ export async function placeOrder({
       const userRef = doc(db, "users", user.uid);
       const promoRef = doc(db, "settings", "promotions");
       const [userSnap, promoSnap] = await Promise.all([tx.get(userRef), tx.get(promoRef)]);
+      if (userSnap.exists()) {
+        freshBuyerProfile = { uid: user.uid, ...userSnap.data() };
+      }
 
       const currentCount = userSnap.exists() ? Number(userSnap.data().orderCount || 0) : 0;
       const giftAllowed =
@@ -164,6 +201,17 @@ export async function placeOrder({
     };
     tx.set(orderRef, docToSave);
     return { ...baseOrder, giftItem: appliedGift };
+  });
+
+  // Post-order referral reward redemption & referrer crediting (non-blocking)
+  if (finalOrder.referralDiscount?.entryIds?.length) {
+    await markReferralPurchasesRedeemed(finalOrder.referralDiscount.entryIds, orderId);
+  }
+  await recordReferralPurchasesForOrder({
+    order: finalOrder,
+    buyerUser: user,
+    buyerProfile: freshBuyerProfile,
+    promoSettings,
   });
 
   return finalOrder;
@@ -360,4 +408,22 @@ export async function updateOrderByAdmin(orderId, raw) {
     updatedAt: serverTimestamp(),
   });
   return { id: orderId, ...updatePayload };
+}
+
+
+/**
+ * Permanently deletes an order document (Admin only).
+ * Requires `allow delete: if isAdmin();` in firebase/firestore.rules.
+ */
+export async function deleteOrderByAdmin(orderId) {
+  if (!orderId) throw new Error("Missing Order ID.");
+
+  if (!isFirebaseConfigured || !db) {
+    const orders = localStore.get("orders", []).filter((o) => o.id !== orderId && o.orderId !== orderId);
+    localStore.set("orders", orders);
+    return true;
+  }
+
+  await deleteDoc(doc(db, "orders", orderId));
+  return true;
 }

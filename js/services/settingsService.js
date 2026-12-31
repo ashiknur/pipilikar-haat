@@ -1,5 +1,6 @@
 import {
   doc,
+  getDoc,
   setDoc,
   onSnapshot,
   serverTimestamp,
@@ -11,12 +12,25 @@ import { clampNumber, sanitizeUrl } from "../utils/sanitize.js";
 const publicListeners = new Set();
 const promoListeners = new Set();
 
+function mergePromo(data = {}) {
+  return {
+    firstOrderGift: {
+      ...DEFAULT_PROMO_SETTINGS.firstOrderGift,
+      ...(data?.firstOrderGift || {}),
+    },
+    referralProgram: {
+      ...DEFAULT_PROMO_SETTINGS.referralProgram,
+      ...(data?.referralProgram || {}),
+    },
+  };
+}
+
 function getLocalPublic() {
   return { ...DEFAULT_PUBLIC_SETTINGS, ...(localStore.get("settings_public", {}) || {}) };
 }
 
 function getLocalPromo() {
-  return { ...DEFAULT_PROMO_SETTINGS, ...(localStore.get("settings_promo", {}) || {}) };
+  return mergePromo(localStore.get("settings_promo", {}) || {});
 }
 
 export function subscribePublicSettings(callback) {
@@ -43,16 +57,16 @@ export function subscribePromoSettings(callback, isSignedIn = false) {
   }
 
   if (!isSignedIn) {
-    callback(DEFAULT_PROMO_SETTINGS);
+    callback(mergePromo());
     return () => {};
   }
 
   return onSnapshot(
     doc(db, "settings", "promotions"),
     (snap) => {
-      callback(snap.exists() ? { ...DEFAULT_PROMO_SETTINGS, ...snap.data() } : DEFAULT_PROMO_SETTINGS);
+      callback(snap.exists() ? mergePromo(snap.data()) : mergePromo());
     },
-    () => callback(DEFAULT_PROMO_SETTINGS)
+    () => callback(mergePromo())
   );
 }
 
@@ -89,13 +103,36 @@ export async function savePublicSettings(raw) {
 }
 
 export async function savePromoSettings(raw) {
+  let existing = getLocalPromo();
+  if (isFirebaseConfigured && db) {
+    try {
+      const snap = await getDoc(doc(db, "settings", "promotions"));
+      if (snap.exists()) existing = mergePromo(snap.data());
+    } catch {
+      // Fallback to defaults
+    }
+  }
+
+  const nextFirstOrderGift = raw.firstOrderGift
+    ? {
+        enabled: Boolean(raw.firstOrderGift.enabled),
+        productId: String(raw.firstOrderGift.productId || "").trim(),
+        giftName: String(raw.firstOrderGift.giftName || "").trim().slice(0, 120),
+        giftWeight: String(raw.firstOrderGift.giftWeight || "").trim().slice(0, 40),
+      }
+    : existing.firstOrderGift;
+
+  const nextReferralProgram = raw.referralProgram
+    ? {
+        enabled: raw.referralProgram.enabled !== false,
+        rewardType: raw.referralProgram.rewardType === "fixed" ? "fixed" : "percent",
+        rewardValue: clampNumber(raw.referralProgram.rewardValue, 0, 10000, 5),
+      }
+    : existing.referralProgram;
+
   const payload = {
-    firstOrderGift: {
-      enabled: Boolean(raw.firstOrderGift?.enabled),
-      productId: String(raw.firstOrderGift?.productId || "").trim(),
-      giftName: String(raw.firstOrderGift?.giftName || "").trim().slice(0, 120),
-      giftWeight: String(raw.firstOrderGift?.giftWeight || "").trim().slice(0, 40),
-    },
+    firstOrderGift: nextFirstOrderGift,
+    referralProgram: nextReferralProgram,
   };
 
   if (!isFirebaseConfigured || !db) {
